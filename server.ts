@@ -6,8 +6,8 @@ import { createServer as createViteServer } from "vite";
 import axios from "axios";
 import { GoogleGenAI } from "@google/genai";
 import { google } from "googleapis";
-import { handleIncomingMessage } from "./src/lib/whatsapp";
 import { registerFormsRoutes } from "./server/formsModule";
+import { registerPartnersRoutes } from "./server/partnersModule";
 
 const NICHE_DATA_FILE = path.join(process.cwd(), "data", "niche_folders.json");
 
@@ -89,6 +89,7 @@ async function startServer() {
     next(err);
   });
   registerFormsRoutes(app);
+  registerPartnersRoutes(app);
 
   // Resolve a Google Maps Profile URL (short or full) and fetch official business details via Places API (New) + free website email lookup
   app.post("/api/maps/resolve-place", async (req, res) => {
@@ -1131,10 +1132,8 @@ Garante que incluis todos os negócios da lista com dados limpos e precisos.`;
       const status = error.response?.status || (error.code === 'ECONNABORTED' ? 408 : 500);
       const message = error.code === 'ECONNABORTED' ? 'Request timed out' : error.message;
       
-      // Quiet logging for known Chat API configuration errors or expired sessions (401) to avoid telemetry noise
-      if (status === 404 && url.includes('chat.googleapis.com')) {
-        console.warn(`[WORKSPACE PROXY] Chat API Not Configured (404) at ${url}`);
-      } else if (status === 401) {
+      // Quiet logging for expired sessions (401) to avoid telemetry noise
+      if (status === 401) {
         console.warn(`[WORKSPACE PROXY] Session Expired (401) at ${url}`);
       } else {
         console.error(`[WORKSPACE PROXY] ERROR ${status}: ${url}`, JSON.stringify(errorData || message));
@@ -1612,32 +1611,6 @@ Garante que incluis todos os negócios da lista com dados limpos e precisos.`;
     } catch (e: any) {
       console.error("[BACKEND ERROR] clear-all-niches:", e?.message);
       return res.status(500).json({ error: e?.message || "Failed to clear niches" });
-    }
-  });
-
-  // Webhook receiver for Evolution API or similar WhatsApp gateways
-  app.post("/api/whatsapp/webhook", async (req, res) => {
-    try {
-      console.log("[WHATSAPP WEBHOOK] Received request body:", JSON.stringify(req.body));
-      
-      const result = await handleIncomingMessage(req.body);
-      
-      if (result.success) {
-        return res.json({ 
-          status: "success", 
-          message: "Message processed successfully", 
-          messageId: result.messageId,
-          clientId: result.clientId
-        });
-      } else {
-        return res.status(200).json({ 
-          status: "skipped", 
-          message: "Webhook processed but did not match any active CRM client phone number." 
-        });
-      }
-    } catch (e: any) {
-      console.error("[WHATSAPP WEBHOOK ERROR]", e.message);
-      res.status(500).json({ error: e.message });
     }
   });
 

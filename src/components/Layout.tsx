@@ -7,19 +7,30 @@ import {
   Calendar, 
   CircleDollarSign, 
   Settings,
-  Bell,
   LogOut,
   Compass,
   UserCheck,
   Target,
   RefreshCw,
   Menu,
-  X
+  X,
+  Handshake,
+  ArrowLeftRight,
+  LayoutGrid,
+  TrendingUp,
+  Award,
+  UserPlus,
+  Flag,
+  FolderOpen,
+  Bell,
+  ShieldCheck
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { auth } from '../lib/firebase';
 import { VelaLogo } from './VelaLogo';
+
+export type CrmMode = 'crm' | 'partners';
 
 const navItems = [
   { id: 'dashboard', label: 'Painel', icon: LayoutDashboard },
@@ -28,10 +39,23 @@ const navItems = [
   { id: 'prospects', label: 'Prospects', icon: Target },
   { id: 'clients', label: 'Clientes', icon: Users },
   { id: 'projects', label: 'Projetos', icon: Briefcase },
-  { id: 'chat', label: 'Mensagens', icon: Bell },
   { id: 'meetings', label: 'Reuniões', icon: Calendar },
   { id: 'finance', label: 'Finanças', icon: CircleDollarSign },
   { id: 'settings', label: 'Definições', icon: Settings },
+];
+
+const partnerNavItems = [
+  { id: 'overview', label: 'Visão Geral', icon: LayoutGrid },
+  { id: 'partners', label: 'Parceiros', icon: Users },
+  { id: 'deals', label: 'Reuniões & Negócios', icon: Briefcase },
+  { id: 'commissions', label: 'Comissões', icon: CircleDollarSign },
+  { id: 'tiers', label: 'Níveis & Regras', icon: TrendingUp },
+  { id: 'founding', label: 'Founding & Boost', icon: Award },
+  { id: 'referrals', label: 'Convites', icon: UserPlus },
+  { id: 'missions', label: 'Missões', icon: Flag },
+  { id: 'toolkit', label: 'Toolkit', icon: FolderOpen },
+  { id: 'notifications', label: 'Notificações', icon: Bell },
+  { id: 'audit', label: 'Auditoria', icon: ShieldCheck },
 ];
 
 const TAB_META: Record<string, { title: string; subtitle: string }> = {
@@ -41,23 +65,57 @@ const TAB_META: Record<string, { title: string; subtitle: string }> = {
   prospects: { title: 'Pipeline de Prospects', subtitle: 'Reuniões, propostas apresentadas e fecho de negócio' },
   clients: { title: 'Clientes', subtitle: 'Diretório de entidades ativas e saldos financeiros' },
   projects: { title: 'Gestão de Projetos', subtitle: 'Execução, propostas, prazos e ficheiros Drive' },
-  chat: { title: 'Centro de Mensagens', subtitle: 'Comunicação direta com clientes' },
   meetings: { title: 'Agenda de Reuniões', subtitle: 'Sincronização com Google Calendar & Meet' },
   finance: { title: 'Finanças', subtitle: 'Faturação, liquidações e receita recorrente' },
   settings: { title: 'Definições', subtitle: 'Bases de dados, pastas de nicho e acessos' },
   'client-profile': { title: 'Ficha da Entidade', subtitle: 'Informação completa, financeiro e documentação' },
 };
 
+const PARTNER_TAB_META: Record<string, { title: string; subtitle: string }> = {
+  overview: { title: 'Visão Geral', subtitle: 'Vela Partners · Indicadores em tempo real e evolução da rede' },
+  partners: { title: 'Gestão de Parceiros', subtitle: 'Vela Partners · Perfis, estados, estatuto Founding e QR Codes' },
+  deals: { title: 'Reuniões & Negócios', subtitle: 'Vela Partners · Atribuição, deduplicação e cálculo automático' },
+  commissions: { title: 'Comissões & Rendimentos', subtitle: 'Vela Partners · Pagamentos, saldos disponíveis e ajustes auditados' },
+  tiers: { title: 'Níveis & Regras', subtitle: 'Vela Partners · Standard a Elite, inatividade e recuperação' },
+  founding: { title: 'Founding & Boost', subtitle: 'Vela Partners · 50 vagas fundadores e First Commission Boost' },
+  referrals: { title: 'Programa de Convites', subtitle: 'Vela Partners · 10% sobre comissões · 12 meses · limite 100 € por convidado' },
+  missions: { title: 'Vela Missions', subtitle: 'Vela Partners · Recompensas, vagas, elegibilidade e participantes' },
+  toolkit: { title: 'Partner Toolkit', subtitle: 'Vela Partners · Apresentações, materiais, modelos WhatsApp e links' },
+  notifications: { title: 'Notificações & Comunicação', subtitle: 'Vela Partners · Envio na app e email SMTP segmentado' },
+  audit: { title: 'Histórico Administrativo', subtitle: 'Vela Partners · Registo imutável de alterações manuais da equipa' },
+};
+
 export const Layout: React.FC<{ 
   children: React.ReactNode; 
+  crmMode: CrmMode;
+  onSwitchCrmMode: () => void;
   activeTab: string; 
   setActiveTab: (tab: string) => void;
+  activePartnerTab: string;
+  setActivePartnerTab: (tab: string) => void;
+  onRefreshPartners?: () => void;
+  isPartnersRefreshing?: boolean;
   onLogout?: () => void;
-}> = ({ children, activeTab, setActiveTab, onLogout }) => {
+}> = ({
+  children,
+  crmMode,
+  onSwitchCrmMode,
+  activeTab,
+  setActiveTab,
+  activePartnerTab,
+  setActivePartnerTab,
+  onRefreshPartners,
+  isPartnersRefreshing = false,
+  onLogout,
+}) => {
   const { isClientsLoaded, leads, accessToken, hasWorkspaceUser, login } = useWorkspace();
   const [isReconnecting, setIsReconnecting] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const scrollContainerRef = React.useRef<HTMLDivElement>(null);
+
+  const isPartnersMode = crmMode === 'partners';
+  const currentNavItems = isPartnersMode ? partnerNavItems : navItems;
+  const currentSelectedId = isPartnersMode ? activePartnerTab : activeTab;
 
   const handleReconnectWorkspace = async () => {
     setIsReconnecting(true);
@@ -73,7 +131,7 @@ export const Layout: React.FC<{
       scrollContainerRef.current.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     }
     setMobileMenuOpen(false);
-  }, [activeTab]);
+  }, [crmMode, activeTab, activePartnerTab]);
 
   const porContactarCount = (leads || []).filter(l => l.status === 'Por contactar').length;
   const ligarMaisTardeCount = (leads || []).filter(l => l.status === 'Ligar mais tarde').length;
@@ -87,90 +145,152 @@ export const Layout: React.FC<{
     ? currentUser.displayName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() 
     : userEmail.slice(0, 2).toUpperCase());
 
-  const tabMeta = TAB_META[activeTab] || { title: activeTab.replace('-', ' '), subtitle: 'Vela OS' };
+  const tabMeta = isPartnersMode
+    ? PARTNER_TAB_META[activePartnerTab] || { title: 'Vela Partners', subtitle: 'Centro de controlo da rede de parceiros' }
+    : TAB_META[activeTab] || { title: activeTab.replace('-', ' '), subtitle: 'Vela OS' };
 
   const SidebarContent = (
     <div className="flex flex-col h-full p-5 sm:p-6">
       {/* Brand Header */}
-      <div className="flex items-center justify-between px-2 pb-6 mb-4 border-b border-white/[0.06]">
-        <VelaLogo 
-          variant="horizontal" 
-          className="h-10 w-auto object-contain"
-        />
+      <div className="flex items-center justify-between px-2 pb-5 mb-4 border-b border-white/[0.06] shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <VelaLogo 
+            variant="horizontal" 
+            className="h-9 w-auto object-contain shrink-0"
+          />
+          {isPartnersMode && (
+            <span className="px-2 py-0.5 rounded-md bg-vela-red/15 border border-vela-red/30 text-[9px] font-black uppercase tracking-[0.14em] text-vela-red whitespace-nowrap shrink-0">
+              Partners
+            </span>
+          )}
+        </div>
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
-          className="lg:hidden p-2 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.05] transition-colors"
+          className="lg:hidden p-2 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.05] transition-colors shrink-0"
           aria-label="Fechar menu"
         >
           <X size={18} />
         </button>
       </div>
 
-      {/* Navigation */}
-      <nav className="flex-1 space-y-1 overflow-y-auto custom-scrollbar pr-1">
-        {navItems.map((item) => {
-          const isLeads = item.id === 'leads';
-          const isActive = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={cn(
-                'w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group relative',
-                isActive 
-                  ? 'bg-white/[0.06] text-white border border-white/[0.08]' 
-                  : 'text-zinc-400 hover:text-white hover:bg-white/[0.04] hover:border-white/[0.06] hover:translate-x-0.5 border border-transparent'
-              )}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                {isActive && (
-                  <motion.div 
-                    layoutId="activeTabGlow"
-                    className="absolute left-0 w-1 h-5 bg-vela-red rounded-r-full"
-                    transition={{ type: "spring", stiffness: 350, damping: 32 }}
-                  />
-                )}
-                <item.icon 
-                  size={17} 
+      {/* Navigation (switches completely between Vela OS and Vela Partners) */}
+      <nav className="flex-1 overflow-y-auto custom-scrollbar pr-1 min-h-0">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={crmMode}
+            initial={{ opacity: 0, x: -6 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 6 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="space-y-1"
+          >
+            {currentNavItems.map((item) => {
+              const isLeads = !isPartnersMode && item.id === 'leads';
+              const isActive = currentSelectedId === item.id;
+              return (
+                <button
+                  key={`${crmMode}-${item.id}`}
+                  type="button"
+                  onClick={() => {
+                    if (isPartnersMode) {
+                      setActivePartnerTab(item.id);
+                    } else {
+                      setActiveTab(item.id);
+                    }
+                  }}
                   className={cn(
-                    'shrink-0 transition-[transform,color] duration-150',
-                    isActive ? 'text-vela-red' : 'text-zinc-500 group-hover:text-zinc-200 group-hover:scale-105'
-                  )} 
-                />
-                <span className="text-xs font-semibold tracking-wide font-sans truncate">
-                  {item.label}
-                </span>
-              </div>
+                    'w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group relative',
+                    isActive 
+                      ? 'bg-white/[0.06] text-white border border-white/[0.08]' 
+                      : 'text-zinc-400 hover:text-white hover:bg-white/[0.04] hover:border-white/[0.06] hover:translate-x-0.5 border border-transparent'
+                  )}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {isActive && (
+                      <motion.div 
+                        layoutId={`activeTabGlow-${crmMode}`}
+                        className="absolute left-0 w-1 h-5 bg-vela-red rounded-r-full"
+                        transition={{ type: "spring", stiffness: 350, damping: 32 }}
+                      />
+                    )}
+                    <item.icon 
+                      size={17} 
+                      className={cn(
+                        'shrink-0 transition-[transform,color] duration-150',
+                        isActive ? 'text-vela-red' : 'text-zinc-500 group-hover:text-zinc-200 group-hover:scale-105'
+                      )} 
+                    />
+                    <span className="text-xs font-semibold tracking-wide font-sans truncate">
+                      {item.label}
+                    </span>
+                  </div>
 
-              {isLeads && (porContactarCount > 0 || ligarMaisTardeCount > 0) && (
-                <div className="flex items-center gap-1 shrink-0 tabular-nums">
-                  {porContactarCount > 0 && (
-                    <span 
-                      className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-400 border border-amber-500/25 font-mono"
-                      title="Leads Por Contactar"
-                    >
-                      {porContactarCount}
-                    </span>
+                  {isLeads && (porContactarCount > 0 || ligarMaisTardeCount > 0) && (
+                    <div className="flex items-center gap-1 shrink-0 tabular-nums">
+                      {porContactarCount > 0 && (
+                        <span 
+                          className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-400 border border-amber-500/25 font-mono"
+                          title="Leads Por Contactar"
+                        >
+                          {porContactarCount}
+                        </span>
+                      )}
+                      {ligarMaisTardeCount > 0 && (
+                        <span 
+                          className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-400 border border-sky-500/25 font-mono"
+                          title="Leads Ligar Mais Tarde"
+                        >
+                          {ligarMaisTardeCount}
+                        </span>
+                      )}
+                    </div>
                   )}
-                  {ligarMaisTardeCount > 0 && (
-                    <span 
-                      className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-400 border border-sky-500/25 font-mono"
-                      title="Leads Ligar Mais Tarde"
-                    >
-                      {ligarMaisTardeCount}
-                    </span>
-                  )}
-                </div>
-              )}
-            </button>
-          );
-        })}
+                </button>
+              );
+            })}
+          </motion.div>
+        </AnimatePresence>
       </nav>
 
+      {/* Dedicated CRM Mode Switcher (pinned below nav/Definições, right above account/login) */}
+      <div className="mt-3 pt-3 border-t border-white/[0.06] shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            onSwitchCrmMode();
+            setMobileMenuOpen(false);
+          }}
+          className={cn(
+            'w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border transition-all duration-150 group',
+            isPartnersMode
+              ? 'bg-white/[0.03] border-white/10 text-zinc-200 hover:bg-white/[0.07] hover:border-white/20 hover:text-white'
+              : 'bg-vela-red/[0.08] border-vela-red/25 text-white hover:bg-vela-red/[0.14] hover:border-vela-red/40'
+          )}
+          title={isPartnersMode ? 'Alternar para Vela OS (CRM Clientes)' : 'Alternar para Vela Partners'}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {isPartnersMode ? (
+              <LayoutDashboard size={16} className="shrink-0 text-zinc-300 group-hover:text-white transition-colors" />
+            ) : (
+              <Handshake size={16} className="shrink-0 text-vela-red" />
+            )}
+            <span className="text-xs font-bold tracking-wide font-sans whitespace-nowrap truncate">
+              {isPartnersMode ? 'Vela OS (CRM Clientes)' : 'Vela Partners'}
+            </span>
+          </div>
+          <ArrowLeftRight
+            size={13}
+            className={cn(
+              'shrink-0 transition-transform duration-150 group-hover:scale-110',
+              isPartnersMode ? 'text-zinc-500 group-hover:text-zinc-200' : 'text-vela-red/80'
+            )}
+          />
+        </button>
+      </div>
+
       {/* Account Footer */}
-      <div className="mt-4 pt-4 border-t border-white/[0.06]">
+      <div className="mt-3 pt-3 border-t border-white/[0.06] shrink-0">
         <div className="bg-white/[0.02] rounded-xl p-3 border border-white/[0.06] flex items-center gap-3">
           <div className="w-9 h-9 rounded-lg bg-zinc-900 border border-white/10 flex items-center justify-center text-[11px] font-bold font-sans text-zinc-300 shrink-0">
             {initials}
@@ -226,7 +346,7 @@ export const Layout: React.FC<{
       {/* Main Content */}
       <main className="flex-1 flex flex-col overflow-hidden bg-dashboard relative min-w-0">
         {/* Progressive Loading Bar */}
-        {!isClientsLoaded && (
+        {!isClientsLoaded && !isPartnersMode && (
           <div className="absolute top-0 left-0 right-0 h-[2px] bg-white/5 overflow-hidden z-50">
             <motion.div 
               initial={{ left: "-100%" }}
@@ -258,13 +378,25 @@ export const Layout: React.FC<{
             </div>
           </div>
           
-          <div className="flex items-center gap-3 shrink-0">
-            {hasWorkspaceUser && !accessToken && (
+          <div className="flex items-center gap-2.5 shrink-0">
+            {isPartnersMode && onRefreshPartners && (
+              <button
+                type="button"
+                onClick={onRefreshPartners}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-zinc-300 hover:text-white text-[11px] font-bold transition-colors whitespace-nowrap shrink-0"
+                title="Atualizar dados de Vela Partners"
+              >
+                <RefreshCw size={13} className={isPartnersRefreshing ? 'animate-spin' : ''} />
+                <span className="hidden sm:inline">Atualizar</span>
+              </button>
+            )}
+
+            {!isPartnersMode && hasWorkspaceUser && !accessToken && (
               <button
                 type="button"
                 onClick={handleReconnectWorkspace}
                 disabled={isReconnecting}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 hover:-translate-y-[1px] active:translate-y-0 border border-amber-500/25 text-amber-300 text-[11px] font-bold transition-all duration-150 disabled:opacity-50 disabled:hover:translate-y-0"
+                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 hover:-translate-y-[1px] active:translate-y-0 border border-amber-500/25 text-amber-300 text-[11px] font-bold transition-all duration-150 disabled:opacity-50 disabled:hover:translate-y-0 whitespace-nowrap shrink-0"
                 title="Reativar sincronização com Google Drive, Sheets e Calendar"
               >
                 <RefreshCw size={13} className={isReconnecting ? 'animate-spin' : ''} />
@@ -278,19 +410,16 @@ export const Layout: React.FC<{
         {/* Scrollable Area */}
         <div
           ref={scrollContainerRef}
-          className={cn(
-            "flex-1 overflow-y-auto z-10 custom-scrollbar",
-            activeTab === 'chat' ? "p-4 sm:p-6" : "px-4 sm:px-8 lg:px-10 py-6 sm:py-8"
-          )}
+          className="flex-1 overflow-y-auto z-10 custom-scrollbar px-4 sm:px-8 lg:px-10 py-6 sm:py-8"
         >
           <AnimatePresence mode="wait">
             <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 12 }}
+              key={`${crmMode}-${currentSelectedId}`}
+              initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2, ease: 'easeOut' }}
-              className={activeTab === 'chat' ? "h-full" : "max-w-[1400px] mx-auto"}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="max-w-[1400px] mx-auto"
             >
               {children}
             </motion.div>

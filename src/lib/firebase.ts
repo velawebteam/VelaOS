@@ -31,9 +31,7 @@ provider.setCustomParameters({
 const SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/drive.file',
-  'https://www.googleapis.com/auth/calendar',
-  'https://www.googleapis.com/auth/chat.messages.create',
-  'https://www.googleapis.com/auth/chat.spaces'
+  'https://www.googleapis.com/auth/calendar'
 ];
 
 SCOPES.forEach(scope => provider.addScope(scope));

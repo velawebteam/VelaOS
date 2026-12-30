@@ -240,31 +240,6 @@ export const workspaceAPI = {
         method: 'DELETE'
       });
     }
-  },
-
-  // CHAT API
-  chat: {
-    async listSpaces(token: string) {
-      return directFetch('https://chat.googleapis.com/v1/spaces', token);
-    },
-    async createSpace(token: string, space: any) {
-      return directFetch('https://chat.googleapis.com/v1/spaces', token, {
-        method: 'POST',
-        data: space
-      });
-    },
-    async listMessages(token: string, spaceId: string) {
-      return directFetch(`https://chat.googleapis.com/v1/${spaceId}/messages`, token);
-    },
-    async listMembers(token: string, spaceId: string) {
-      return directFetch(`https://chat.googleapis.com/v1/${spaceId}/members`, token);
-    },
-    async createMessage(token: string, spaceId: string, text: string) {
-      return directFetch(`https://chat.googleapis.com/v1/${spaceId}/messages`, token, {
-        method: 'POST',
-        data: { text }
-      });
-    }
   }
 };
 

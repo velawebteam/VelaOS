@@ -1,7 +1,5 @@
 import React, { useState } from 'react';
-import { collection, query, orderBy, onSnapshot, addDoc, serverTimestamp } from 'firebase/firestore';
-import { db } from '../lib/firebase';
-import { GlassCard, Badge, Button, Modal, Input, Select } from '../components/UI';
+import { GlassCard, Badge, Button, Input } from '../components/UI';
 import { formatCurrency, cn } from '../lib/utils';
 import { motion } from 'motion/react';
 import { 
@@ -9,7 +7,6 @@ import {
   Calendar, 
   Folder,
   FileText,
-  MessageSquare,
   Activity,
   Plus,
   Mail,
@@ -36,12 +33,6 @@ interface DashboardProps {
 
 export const Dashboard: React.FC<DashboardProps> = ({ onClientClick }) => {
   const { runBackgroundAction } = useBackgroundAction();
-  const [selectedChatClientId, setSelectedChatClientId] = useState<string>('');
-  const [chatMessages, setChatMessages] = useState<any[]>([]);
-  const [isChatLoading, setIsChatLoading] = useState(false);
-  const [chatInput, setChatInput] = useState('');
-  const [isSendingChat, setIsSendingChat] = useState(false);
-  const [spaceId, setSpaceId] = useState<string | null>(null);
 
   const { 
     syncStatus, 
@@ -54,9 +45,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onClientClick }) => {
     createClient,
     createClientProject,
     scheduleMeet,
-    getOrCreateChatSpace,
-    getChatMessages,
-    sendChatMessage,
     accessToken,
     login
   } = useWorkspace();
@@ -112,63 +100,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onClientClick }) => {
       },
       errorMessage: `Erro ao registar a lead "${leadPayload.name}".`
     });
-  };
-
-  React.useEffect(() => {
-    if (!selectedChatClientId) {
-      setChatMessages([]);
-      return;
-    }
-
-    setIsChatLoading(true);
-    const messagesRef = collection(db, 'clients', selectedChatClientId, 'whatsapp_messages');
-    const q = query(messagesRef, orderBy('createdAt', 'asc'));
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const msgs = snapshot.docs.map(doc => {
-        const data = doc.data();
-        let formattedTime = data.time || 'Agora';
-        if (data.createdAt && typeof data.createdAt.toDate === 'function') {
-          formattedTime = data.createdAt.toDate().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
-        }
-        return {
-          id: doc.id,
-          ...data,
-          time: formattedTime,
-          createTime: data.createdAt ? data.createdAt.toDate().toISOString() : new Date().toISOString()
-        };
-      });
-      setChatMessages(msgs);
-      setIsChatLoading(false);
-    }, (error) => {
-      console.warn("Firestore messages subscription error:", error);
-      setIsChatLoading(false);
-    });
-
-    return () => unsubscribe();
-  }, [selectedChatClientId]);
-
-  const handleSendChat = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!chatInput.trim() || !selectedChatClientId || isSendingChat) return;
-
-    setIsSendingChat(true);
-    try {
-      const messagesRef = collection(db, 'clients', selectedChatClientId, 'whatsapp_messages');
-      await addDoc(messagesRef, {
-        sender: 'user',
-        text: chatInput,
-        time: new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }),
-        createdAt: serverTimestamp(),
-        isAutomatic: false,
-        instanceId: 'comercial'
-      });
-      setChatInput('');
-    } catch (err) {
-      console.error("Error sending WhatsApp message from Dashboard:", err);
-    } finally {
-      setIsSendingChat(false);
-    }
   };
 
   const activeClientsList = (clients || []).filter(c => c.status === 'Cliente' || c.status === 'Pendente');
@@ -508,99 +439,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onClientClick }) => {
             >
               {isLoading ? <Loader2 size={13} className="animate-spin" /> : 'Atualizar Sincronização'}
             </Button>
-          </GlassCard>
-
-          {/* WhatsApp Comercial */}
-          <GlassCard className="p-6 flex flex-col h-[480px]">
-            <div className="flex items-center justify-between gap-2 pb-4 mb-4 border-b border-white/[0.06]">
-              <div className="flex items-center gap-2">
-                <MessageSquare size={15} className="text-emerald-400" />
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider font-sans">WhatsApp Comercial</h3>
-              </div>
-              <Badge variant="success">Live</Badge>
-            </div>
-
-            <div className="mb-4">
-              <Select
-                value={selectedChatClientId}
-                onChange={(e) => setSelectedChatClientId(e.target.value)}
-                className="text-xs py-2"
-              >
-                <option value="" className="bg-zinc-900">Selecionar canal de cliente...</option>
-                {(clients || []).map(c => (
-                  <option key={c.id} value={c.id} className="bg-zinc-900">{c.name}</option>
-                ))}
-              </Select>
-            </div>
-
-            <div className="flex-1 overflow-y-auto space-y-3.5 custom-scrollbar pr-1 mb-4 min-h-0">
-              {isChatLoading ? (
-                <div className="flex flex-col items-center justify-center h-full gap-2 text-zinc-500">
-                  <Loader2 size={20} className="animate-spin text-vela-red" />
-                  <p className="text-xs">A carregar mensagens...</p>
-                </div>
-              ) : !selectedChatClientId ? (
-                <div className="flex flex-col items-center justify-center h-full text-zinc-500 text-center px-4">
-                  <MessageSquare size={28} strokeWidth={1.25} className="mb-3 opacity-40" />
-                  <p className="text-xs">Selecione um cliente para visualizar a conversa.</p>
-                </div>
-              ) : chatMessages.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-full text-zinc-500">
-                  <p className="text-xs">Sem histórico de mensagens.</p>
-                </div>
-              ) : (
-                chatMessages.map((msg, i) => {
-                  const isMe = msg.sender === 'user';
-                  return (
-                    <div key={i} className={cn("flex gap-2.5", isMe ? "flex-row-reverse" : "flex-row")}>
-                      <div className={cn(
-                        "w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-[10px] font-bold",
-                        isMe ? "bg-emerald-600 text-white" : "bg-white/[0.06] border border-white/10 text-zinc-300"
-                      )}>
-                        {isMe ? 'EU' : (clients.find(c => c.id === selectedChatClientId)?.name[0] || 'C')}
-                      </div>
-                      <div className={cn(
-                        "px-3.5 py-2.5 rounded-2xl border max-w-[82%]",
-                        isMe
-                          ? "bg-emerald-500/10 border-emerald-500/20 rounded-tr-none"
-                          : "bg-white/[0.03] border-white/[0.07] rounded-tl-none"
-                      )}>
-                        <p className="text-xs text-zinc-100 leading-relaxed">
-                          {msg.text}
-                        </p>
-                        <span className="text-[10px] text-zinc-500 font-mono tabular-nums mt-1.5 block">
-                          {msg.time}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            <form onSubmit={handleSendChat} className="relative mt-auto">
-              <textarea
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSendChat();
-                  }
-                }}
-                placeholder={selectedChatClientId ? "Escrever resposta..." : "Selecione um cliente primeiro"}
-                disabled={!selectedChatClientId || isSendingChat}
-                className="w-full bg-white/[0.03] border border-white/10 rounded-xl px-3.5 py-2.5 pr-12 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-vela-red/40 transition-all resize-none min-h-[76px] font-sans disabled:opacity-40"
-              />
-              <button
-                type="submit"
-                disabled={!selectedChatClientId || isSendingChat || !chatInput.trim()}
-                className="absolute bottom-3 right-3 bg-emerald-600 text-white p-2 rounded-lg hover:bg-emerald-500 transition-colors disabled:opacity-30"
-                title="Enviar mensagem"
-              >
-                {isSendingChat ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-              </button>
-            </form>
           </GlassCard>
         </div>
       </div>

@@ -1,15 +1,19 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
     // Global Default Deny
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // Helper functions
+    // Core Identity Helpers
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
     }
 
     function isTeamMember() {
@@ -20,28 +24,55 @@ service cloud.firestore {
       ];
     }
 
-    // Client Validation
-    function isValidClient(data) {
-      return data.keys().hasAll(['name', 'email']) &&
-             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
-             data.email is string && data.email.size() <= 100;
+    // Hardened Admin Check for Vela Partners (enforces verified email)
+    function isPartnerAdmin() {
+      return isEmailVerified() && request.auth.token.email in [
+        'alexandrecpsousa@gmail.com',
+        'vela.web.team@gmail.com',
+        'andreafonso082@gmail.com'
+      ];
     }
 
-    // Proposal Validation
-    function isValidProposal(data) {
-      return data.keys().hasAll(['clientId', 'title', 'value']) &&
-             data.clientId is string &&
-             data.title is string && data.title.size() <= 100 &&
-             data.value is number;
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isOptStringList(data, key, maxLen) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxLen &&
+        (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
+    // --- Existing CRM Collections (preserved) ---
     match /clients/{clientId} {
       allow write: if isTeamMember() || isSignedIn();
       allow read: if isTeamMember() || (
         isSignedIn() && (
           request.auth.token.email == resource.data.email ||
-          (resource.data.keys().hasAll(['clientEmails']) && 
-           resource.data.clientEmails is list && 
+          (resource.data.keys().hasAll(['clientEmails']) &&
+           resource.data.clientEmails is list &&
            request.auth.token.email in resource.data.clientEmails)
         )
       );
@@ -68,6 +99,480 @@ service cloud.firestore {
 
     match /prospecting_discovered/{discoveredId} {
       allow read, write: if isTeamMember() || isSignedIn();
+    }
+
+    // --- Vela Partners Validation Blueprints ---
+
+    function isValidPartnerConfig(data) {
+      return data.keys().hasAll(['tiers', 'founding', 'firstCommissionBoost', 'referrals', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'tiers', 'founding', 'firstCommissionBoost', 'referrals', 'referralBaseUrl', 'updatedAt', 'updatedBy']) &&
+        data.tiers is list && data.tiers.size() >= 1 && data.tiers.size() <= 10 &&
+        data.founding is map &&
+        data.firstCommissionBoost is map &&
+        data.referrals is map &&
+        data.updatedAt is string && data.updatedAt.size() <= 40 &&
+        isOptString(data, 'id', 64) &&
+        isOptString(data, 'referralBaseUrl', 300) &&
+        isOptString(data, 'updatedBy', 120);
+    }
+
+    function isValidPartner(data) {
+      return data.keys().hasAll([
+          'name', 'email', 'status', 'tier', 'isFounding', 'boostStatus',
+          'referralCode', 'availableBalance', 'progressionVolume',
+          'recoveryAccumulatedVolume', 'inRecovery', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'email', 'phone', 'company', 'area', 'nif', 'iban', 'notes',
+          'status', 'statusReason', 'tier', 'isFounding', 'foundingSlot',
+          'foundingJoinedAt', 'foundingBenefitsOverride', 'boostStatus', 'boostKind',
+          'boostExpiresAt', 'boostUsedAt', 'boostDealId', 'referralCode',
+          'referredByPartnerId', 'referralWindowStartAt', 'referralWindowEndsAt',
+          'totalDealsWon', 'totalDealsValue', 'progressionVolume', 'inRecovery',
+          'recoveryTargetVolume', 'recoveryAccumulatedVolume', 'recoveryPreviousTier',
+          'recoveryDeadlineAt', 'availableBalance', 'totalCommissionsGenerated',
+          'totalCommissionsPaid', 'lastDealClosedAt', 'createdAt', 'updatedAt', 'createdBy'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.status in ['active', 'inactive', 'suspended', 'banned'] &&
+        data.tier in ['Standard', 'Bronze', 'Silver', 'Gold', 'Elite'] &&
+        data.isFounding is bool &&
+        data.boostStatus in ['none', 'eligible', 'used', 'expired', 'founding_override'] &&
+        data.referralCode is string && data.referralCode.size() >= 3 && data.referralCode.size() <= 40 &&
+        data.referralCode.matches('^[A-Za-z0-9_\\-]+$') &&
+        data.availableBalance is number &&
+        data.progressionVolume is number && data.progressionVolume >= 0 &&
+        data.recoveryAccumulatedVolume is number && data.recoveryAccumulatedVolume >= 0 &&
+        data.inRecovery is bool &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40 &&
+        isOptString(data, 'id', 128) &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'company', 120) &&
+        isOptString(data, 'area', 80) &&
+        isOptString(data, 'nif', 30) &&
+        isOptString(data, 'iban', 40) &&
+        isOptString(data, 'notes', 2000) &&
+        isOptString(data, 'statusReason', 500) &&
+        isOptNumber(data, 'foundingSlot') &&
+        isOptString(data, 'foundingJoinedAt', 40) &&
+        isOptString(data, 'foundingBenefitsOverride', 1000) &&
+        isOptString(data, 'boostKind', 30) &&
+        isOptString(data, 'boostExpiresAt', 40) &&
+        isOptString(data, 'boostUsedAt', 40) &&
+        isOptString(data, 'boostDealId', 128) &&
+        isOptString(data, 'referredByPartnerId', 128) &&
+        isOptString(data, 'referralWindowStartAt', 40) &&
+        isOptString(data, 'referralWindowEndsAt', 40) &&
+        isOptNumber(data, 'totalDealsWon') &&
+        isOptNumber(data, 'totalDealsValue') &&
+        isOptNumber(data, 'recoveryTargetVolume') &&
+        isOptString(data, 'recoveryPreviousTier', 40) &&
+        isOptString(data, 'recoveryDeadlineAt', 40) &&
+        isOptNumber(data, 'totalCommissionsGenerated') &&
+        isOptNumber(data, 'totalCommissionsPaid') &&
+        isOptString(data, 'lastDealClosedAt', 40) &&
+        isOptString(data, 'createdBy', 120);
+    }
+
+    function isValidPartnerMeeting(data) {
+      return data.keys().hasAll(['partnerId', 'clientName', 'status', 'scheduledAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'partnerId', 'partnerName', 'clientName', 'clientContact',
+          'service', 'area', 'channel', 'scheduledAt', 'status',
+          'linkedDealId', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.partnerId is string && data.partnerId.size() >= 1 && data.partnerId.size() <= 128 &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160 &&
+        data.status in ['scheduled', 'completed', 'no_show', 'cancelled'] &&
+        data.scheduledAt is string && data.scheduledAt.size() <= 40 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40 &&
+        isOptString(data, 'id', 128) &&
+        isOptString(data, 'partnerName', 120) &&
+        isOptString(data, 'clientContact', 160) &&
+        isOptString(data, 'service', 120) &&
+        isOptString(data, 'area', 80) &&
+        isOptString(data, 'channel', 80) &&
+        isOptString(data, 'linkedDealId', 128) &&
+        isOptString(data, 'notes', 1000);
+    }
+
+    function isValidPartnerDeal(data) {
+      return data.keys().hasAll([
+          'dedupKey', 'partnerId', 'clientName', 'service', 'value',
+          'status', 'processedFinancially', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'dedupKey', 'partnerId', 'partnerName', 'meetingId', 'clientName',
+          'service', 'area', 'channel', 'value', 'status', 'processedFinancially',
+          'processedAt', 'closedAt', 'appliedToRecovery', 'recoveryAmountUsed',
+          'progressionAmountUsed', 'benefitId', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.dedupKey is string && data.dedupKey.size() >= 2 && data.dedupKey.size() <= 120 &&
+        data.partnerId is string && data.partnerId.size() >= 1 && data.partnerId.size() <= 128 &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 160 &&
+        data['service'] is string && data['service'].size() >= 1 && data['service'].size() <= 120 &&
+        data.value is number && data.value >= 0 &&
+        data.status in ['open', 'won', 'lost', 'cancelled'] &&
+        data.processedFinancially is bool &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40 &&
+        isOptString(data, 'id', 128) &&
+        isOptString(data, 'partnerName', 120) &&
+        isOptString(data, 'meetingId', 128) &&
+        isOptString(data, 'area', 80) &&
+        isOptString(data, 'channel', 80) &&
+        isOptString(data, 'processedAt', 40) &&
+        isOptString(data, 'closedAt', 40) &&
+        isOptBool(data, 'appliedToRecovery') &&
+        isOptNumber(data, 'recoveryAmountUsed') &&
+        isOptNumber(data, 'progressionAmountUsed') &&
+        isOptString(data, 'benefitId', 128) &&
+        isOptString(data, 'notes', 1000);
+    }
+
+    function isValidPartnerCommission(data) {
+      return data.keys().hasAll(['partnerId', 'source', 'amount', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'partnerId', 'partnerName', 'dealId', 'sourcePartnerId', 'missionId',
+          'source', 'baseAmount', 'ratePercent', 'amount', 'status', 'payoutId',
+          'description', 'isManualCorrection', 'correctionReason',
+          'createdAt', 'updatedAt', 'paidAt'
+        ]) &&
+        data.partnerId is string && data.partnerId.size() >= 1 && data.partnerId.size() <= 128 &&
+        data.source in ['standard', 'first_commission_boost', 'founding_boost', 'mission_reward', 'referral', 'manual_adjustment'] &&
+        data.amount is number &&
+        data.status in ['pending', 'approved', 'paid', 'voided'] &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40 &&
+        isOptString(data, 'id', 128) &&
+        isOptString(data, 'partnerName', 120) &&
+        isOptString(data, 'dealId', 128) &&
+        isOptString(data, 'sourcePartnerId', 128) &&
+        isOptString(data, 'missionId', 128) &&
+        isOptNumber(data, 'baseAmount') &&
+        isOptNumber(data, 'ratePercent') &&
+        isOptString(data, 'payoutId', 128) &&
+        isOptString(data, 'description', 400) &&
+        isOptBool(data, 'isManualCorrection') &&
+        isOptString(data, 'correctionReason', 500) &&
+        isOptString(data, 'paidAt', 40);
+    }
+
+    function isValidPartnerPayout(data) {
+      return data.keys().hasAll(['partnerId', 'amount', 'method', 'paidAt', 'processedBy', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'partnerId', 'partnerName', 'amount', 'commissionIds',
+          'method', 'reference', 'notes', 'paidAt', 'processedBy', 'createdAt'
+        ]) &&
+        data.partnerId is string && data.partnerId.size() >= 1 && data.partnerId.size() <= 128 &&
+        data.amount is number && data.amount > 0 &&
+        data.method is string && data.method.size() >= 1 && data.method.size() <= 60 &&
+        data.paidAt is string && data.paidAt.size() <= 40 &&
+        data.processedBy is string && data.processedBy.size() <= 120 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        isOptString(data, 'id', 128) &&
+        isOptString(data, 'partnerName', 120) &&
+        isOptStringList(data, 'commissionIds', 100) &&
+        isOptString(data, 'reference', 120) &&
+        isOptString(data, 'notes', 500);
+    }
+
+    function isValidPartnerTierHistory(data) {
+      return data.keys().hasAll(['partnerId', 'previousTier', 'newTier', 'changeType', 'reason', 'actorEmail', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'partnerId', 'partnerName', 'previousTier', 'newTier',
+          'changeType', 'reason', 'dealId', 'actorEmail', 'createdAt'
+        ]) &&
+        data.partnerId is string && data.partnerId.size() >= 1 && data.partnerId.size() <= 128 &&
+        data.previousTier is string && data.previousTier.size() <= 40 &&
+        data.newTier is string && data.newTier.size() <= 40 &&
+        data.changeType in ['upgrade', 'demotion_inactivity', 'recovery_started', 'recovery_completed', 'manual'] &&
+        data.reason is string && data.reason.size() <= 500 &&
+        data.actorEmail is string && data.actorEmail.size() <= 160 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        isOptString(data, 'id', 128) &&
+        isOptString(data, 'partnerName', 120) &&
+        isOptString(data, 'dealId', 128);
+    }
+
+    function isValidPartnerMission(data) {
+      return data.keys().hasAll([
+          'title', 'status', 'triggerType', 'rewardAmount',
+          'targetCount', 'repeatable', 'claimedSlots', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'status', 'triggerType', 'rewardAmount',
+          'rewardDescription', 'targetCount', 'maxSlots', 'claimedSlots',
+          'repeatable', 'startsAt', 'endsAt', 'eligibilityService',
+          'eligibilityMinDealValue', 'eligibilityArea', 'eligibilityChannel',
+          'exclusiveTiers', 'exclusivePartnerIds', 'onlyFounding', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.status in ['draft', 'active', 'paused', 'archived'] &&
+        data.triggerType in ['meeting_scheduled', 'deal_won'] &&
+        data.rewardAmount is number && data.rewardAmount >= 0 &&
+        data.targetCount is number && data.targetCount >= 1 &&
+        data.repeatable is bool &&
+        data.claimedSlots is number && data.claimedSlots >= 0 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40 &&
+        isOptString(data, 'id', 128) &&
+        isOptString(data, 'description', 1500) &&
+        isOptString(data, 'rewardDescription', 300) &&
+        isOptNumber(data, 'maxSlots') &&
+        isOptString(data, 'startsAt', 40) &&
+        isOptString(data, 'endsAt', 40) &&
+        isOptString(data, 'eligibilityService', 120) &&
+        isOptNumber(data, 'eligibilityMinDealValue') &&
+        isOptString(data, 'eligibilityArea', 80) &&
+        isOptString(data, 'eligibilityChannel', 80) &&
+        isOptStringList(data, 'exclusiveTiers', 10) &&
+        isOptStringList(data, 'exclusivePartnerIds', 50) &&
+        isOptBool(data, 'onlyFounding');
+    }
+
+    function isValidPartnerMissionProgress(data) {
+      return data.keys().hasAll([
+          'missionId', 'partnerId', 'currentCount', 'completions',
+          'totalRewarded', 'status', 'updatedAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'missionId', 'missionTitle', 'partnerId', 'partnerName',
+          'currentCount', 'completions', 'totalRewarded', 'status',
+          'lastEventId', 'updatedAt', 'createdAt'
+        ]) &&
+        data.missionId is string && data.missionId.size() >= 1 && data.missionId.size() <= 128 &&
+        data.partnerId is string && data.partnerId.size() >= 1 && data.partnerId.size() <= 128 &&
+        data.currentCount is number && data.currentCount >= 0 &&
+        data.completions is number && data.completions >= 0 &&
+        data.totalRewarded is number && data.totalRewarded >= 0 &&
+        data.status in ['in_progress', 'completed'] &&
+        data.updatedAt is string && data.updatedAt.size() <= 40 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        isOptString(data, 'id', 128) &&
+        isOptString(data, 'missionTitle', 140) &&
+        isOptString(data, 'partnerName', 120) &&
+        isOptString(data, 'lastEventId', 128);
+    }
+
+    function isValidPartnerToolkitItem(data) {
+      return data.keys().hasAll(['title', 'category', 'active', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'category', 'description', 'content',
+          'url', 'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.category in ['presentation', 'document', 'whatsapp_template', 'link'] &&
+        data.active is bool &&
+        data.sortOrder is number &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40 &&
+        isOptString(data, 'id', 128) &&
+        isOptString(data, 'description', 600) &&
+        isOptString(data, 'content', 4000) &&
+        isOptString(data, 'url', 500);
+    }
+
+    function isValidPartnerNotification(data) {
+      return data.keys().hasAll([
+          'title', 'message', 'kind', 'audienceType', 'channels',
+          'recipientCount', 'sentBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'message', 'kind', 'audienceType', 'targetTier',
+          'targetPartnerIds', 'recipientCount', 'channels', 'emailStatus',
+          'emailError', 'sentBy', 'createdAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 4000 &&
+        data.kind in ['mission', 'campaign', 'incentive', 'announcement', 'direct'] &&
+        data.audienceType in ['all', 'tier', 'founding', 'individual'] &&
+        data.channels in ['in_app', 'email', 'both'] &&
+        data.recipientCount is number && data.recipientCount >= 0 &&
+        data.sentBy is string && data.sentBy.size() <= 160 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        isOptString(data, 'id', 128) &&
+        isOptString(data, 'targetTier', 40) &&
+        isOptStringList(data, 'targetPartnerIds', 150) &&
+        isOptString(data, 'emailStatus', 30) &&
+        isOptString(data, 'emailError', 400);
+    }
+
+    function isValidPartnerAuditLog(data) {
+      return data.keys().hasAll(['action', 'entityType', 'entityId', 'actorEmail', 'actorUid', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'action', 'entityType', 'entityId', 'entityLabel',
+          'reason', 'beforeSummary', 'afterSummary', 'actorEmail', 'actorUid', 'createdAt'
+        ]) &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 100 &&
+        data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 60 &&
+        data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160 &&
+        data.actorUid == request.auth.uid &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        isOptString(data, 'id', 128) &&
+        isOptString(data, 'entityLabel', 160) &&
+        isOptString(data, 'reason', 500) &&
+        isOptString(data, 'beforeSummary', 1500) &&
+        isOptString(data, 'afterSummary', 1500);
+    }
+
+    // --- Vela Partners Collections ---
+
+    match /partner_config/{configId} {
+      allow get: if isPartnerAdmin() && isValidId(configId);
+      allow list: if isPartnerAdmin();
+      allow create: if isPartnerAdmin() && isValidId(configId) && isValidPartnerConfig(incoming());
+      allow update: if isPartnerAdmin() && isValidId(configId) && isValidPartnerConfig(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'tiers', 'founding', 'firstCommissionBoost', 'referrals', 'referralBaseUrl', 'updatedAt', 'updatedBy'
+        ]);
+      allow delete: if false;
+    }
+
+    match /partners/{partnerId} {
+      allow get: if isValidId(partnerId) && (
+        isPartnerAdmin() ||
+        (isEmailVerified() && resource.data.email == request.auth.token.email)
+      );
+      allow list: if isPartnerAdmin() || (isEmailVerified() && resource.data.email == request.auth.token.email);
+      allow create: if isPartnerAdmin() && isValidId(partnerId) && isValidPartner(incoming());
+      allow update: if isPartnerAdmin() && isValidId(partnerId) && isValidPartner(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'email', 'phone', 'company', 'area', 'nif', 'iban', 'notes',
+          'status', 'statusReason', 'tier', 'isFounding', 'foundingSlot',
+          'foundingJoinedAt', 'foundingBenefitsOverride', 'boostStatus', 'boostKind',
+          'boostExpiresAt', 'boostUsedAt', 'boostDealId', 'referralCode',
+          'referredByPartnerId', 'referralWindowStartAt', 'referralWindowEndsAt',
+          'totalDealsWon', 'totalDealsValue', 'progressionVolume', 'inRecovery',
+          'recoveryTargetVolume', 'recoveryAccumulatedVolume', 'recoveryPreviousTier',
+          'recoveryDeadlineAt', 'availableBalance', 'totalCommissionsGenerated',
+          'totalCommissionsPaid', 'lastDealClosedAt', 'updatedAt'
+        ]);
+      allow delete: if isPartnerAdmin() && isValidId(partnerId);
+    }
+
+    match /partner_meetings/{meetingId} {
+      allow get: if isPartnerAdmin() && isValidId(meetingId);
+      allow list: if isPartnerAdmin();
+      allow create: if isPartnerAdmin() && isValidId(meetingId) && isValidPartnerMeeting(incoming());
+      allow update: if isPartnerAdmin() && isValidId(meetingId) && isValidPartnerMeeting(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'partnerId', 'partnerName', 'clientName', 'clientContact', 'service',
+          'area', 'channel', 'scheduledAt', 'status', 'linkedDealId', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isPartnerAdmin() && isValidId(meetingId);
+    }
+
+    match /partner_deals/{dealId} {
+      allow get: if isPartnerAdmin() && isValidId(dealId);
+      allow list: if isPartnerAdmin();
+      allow create: if isPartnerAdmin() && isValidId(dealId) && isValidPartnerDeal(incoming());
+      allow update: if isPartnerAdmin() && isValidId(dealId) && isValidPartnerDeal(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().dedupKey == existing().dedupKey &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'partnerId', 'partnerName', 'meetingId', 'clientName', 'service', 'area',
+          'channel', 'value', 'status', 'processedFinancially', 'processedAt',
+          'closedAt', 'appliedToRecovery', 'recoveryAmountUsed',
+          'progressionAmountUsed', 'benefitId', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isPartnerAdmin() && isValidId(dealId);
+    }
+
+    match /partner_commissions/{commissionId} {
+      allow get: if isPartnerAdmin() && isValidId(commissionId);
+      allow list: if isPartnerAdmin();
+      allow create: if isPartnerAdmin() && isValidId(commissionId) && isValidPartnerCommission(incoming());
+      allow update: if isPartnerAdmin() && isValidId(commissionId) && isValidPartnerCommission(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().partnerId == existing().partnerId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'partnerName', 'amount', 'ratePercent', 'baseAmount', 'status',
+          'payoutId', 'description', 'isManualCorrection', 'correctionReason',
+          'updatedAt', 'paidAt'
+        ]);
+      allow delete: if isPartnerAdmin() && isValidId(commissionId);
+    }
+
+    match /partner_payouts/{payoutId} {
+      allow get: if isPartnerAdmin() && isValidId(payoutId);
+      allow list: if isPartnerAdmin();
+      allow create: if isPartnerAdmin() && isValidId(payoutId) && isValidPartnerPayout(incoming());
+      allow update, delete: if false;
+    }
+
+    match /partner_tier_history/{historyId} {
+      allow get: if isPartnerAdmin() && isValidId(historyId);
+      allow list: if isPartnerAdmin();
+      allow create: if isPartnerAdmin() && isValidId(historyId) && isValidPartnerTierHistory(incoming());
+      allow update, delete: if false;
+    }
+
+    match /partner_missions/{missionId} {
+      allow get: if isPartnerAdmin() && isValidId(missionId);
+      allow list: if isPartnerAdmin() || (isEmailVerified() && resource.data.status == 'active');
+      allow create: if isPartnerAdmin() && isValidId(missionId) && isValidPartnerMission(incoming());
+      allow update: if isPartnerAdmin() && isValidId(missionId) && isValidPartnerMission(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'status', 'triggerType', 'rewardAmount',
+          'rewardDescription', 'targetCount', 'maxSlots', 'claimedSlots',
+          'repeatable', 'startsAt', 'endsAt', 'eligibilityService',
+          'eligibilityMinDealValue', 'eligibilityArea', 'eligibilityChannel',
+          'exclusiveTiers', 'exclusivePartnerIds', 'onlyFounding', 'updatedAt'
+        ]);
+      allow delete: if isPartnerAdmin() && isValidId(missionId);
+    }
+
+    match /partner_mission_progress/{progressId} {
+      allow get: if isPartnerAdmin() && isValidId(progressId);
+      allow list: if isPartnerAdmin();
+      allow create: if isPartnerAdmin() && isValidId(progressId) && isValidPartnerMissionProgress(incoming());
+      allow update: if isPartnerAdmin() && isValidId(progressId) && isValidPartnerMissionProgress(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().missionId == existing().missionId &&
+        incoming().partnerId == existing().partnerId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'missionTitle', 'partnerName', 'currentCount', 'completions',
+          'totalRewarded', 'status', 'lastEventId', 'updatedAt'
+        ]);
+      allow delete: if isPartnerAdmin() && isValidId(progressId);
+    }
+
+    match /partner_toolkit_items/{itemId} {
+      allow get: if isPartnerAdmin() && isValidId(itemId);
+      allow list: if isPartnerAdmin() || (isEmailVerified() && resource.data.active == true);
+      allow create: if isPartnerAdmin() && isValidId(itemId) && isValidPartnerToolkitItem(incoming());
+      allow update: if isPartnerAdmin() && isValidId(itemId) && isValidPartnerToolkitItem(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'description', 'content', 'url', 'sortOrder', 'active', 'updatedAt'
+        ]);
+      allow delete: if isPartnerAdmin() && isValidId(itemId);
+    }
+
+    match /partner_notifications/{notificationId} {
+      allow get: if isPartnerAdmin() && isValidId(notificationId);
+      allow list: if isPartnerAdmin() || (isEmailVerified() && resource.data.audienceType == 'all');
+      allow create: if isPartnerAdmin() && isValidId(notificationId) && isValidPartnerNotification(incoming());
+      allow update: if isPartnerAdmin() && isValidId(notificationId) && isValidPartnerNotification(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['emailStatus', 'emailError']);
+      allow delete: if isPartnerAdmin() && isValidId(notificationId);
+    }
+
+    // Immutable Administrative Audit Trail (create-only)
+    match /partner_audit_logs/{logId} {
+      allow get: if isPartnerAdmin() && isValidId(logId);
+      allow list: if isPartnerAdmin();
+      allow create: if isPartnerAdmin() && isValidId(logId) && isValidPartnerAuditLog(incoming());
+      allow update, delete: if false;
     }
   }
 }

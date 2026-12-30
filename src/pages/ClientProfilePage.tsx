@@ -7,7 +7,6 @@ import {
   Phone, 
   Globe, 
   Calendar, 
-  MessageSquare,
   Plus,
   FileText,
   Clock,
@@ -67,7 +66,6 @@ interface ClientProfilePageProps {
   client: Client;
   onBack: () => void;
   onSeeInProjects: (clientId: string) => void;
-  onOpenChat: (clientId: string) => void;
 }
 
 import { useWorkspace } from '../contexts/WorkspaceContext';
@@ -76,8 +74,8 @@ import { ScheduleMeetingModal, EntityCollection } from '../components/ScheduleMe
 import { EditMeetingModal } from '../components/EditMeetingModal';
 import { OpenHostingerLinksButton } from '../components/HostingerPrepSelector';
 
-export const ClientProfilePage: React.FC<ClientProfilePageProps> = ({ client, onBack, onSeeInProjects, onOpenChat }) => {
-  const { refreshStatus, updateClient, updateProspect, deleteClient, deleteProject, getClientFiles, ensureProjectDriveFolders, getOrCreateChatSpace, accessToken, meetings, uploadFile, deleteFile, clients, prospects } = useWorkspace();
+export const ClientProfilePage: React.FC<ClientProfilePageProps> = ({ client, onBack, onSeeInProjects }) => {
+  const { refreshStatus, updateClient, updateProspect, deleteClient, deleteProject, getClientFiles, ensureProjectDriveFolders, accessToken, meetings, uploadFile, deleteFile, clients, prospects } = useWorkspace();
   const { runBackgroundAction } = useBackgroundAction();
   const [isSyncing, setIsSyncing] = React.useState(false);
   const [showSyncSuccess, setShowSyncSuccess] = React.useState(false);
@@ -311,14 +309,6 @@ export const ClientProfilePage: React.FC<ClientProfilePageProps> = ({ client, on
     } finally {
       setIsSyncing(false);
     }
-  };
-
-  const handleSendMessage = () => {
-    if (!accessToken) {
-      alert("Ligue o Google Workspace para usar o Chat.");
-      return;
-    }
-    onOpenChat(client.id);
   };
 
   const [liquidatingId, setLiquidatingId] = React.useState<string | null>(null);
@@ -1085,16 +1075,6 @@ export const ClientProfilePage: React.FC<ClientProfilePageProps> = ({ client, on
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          {client.status === 'Cliente' && (
-            <Button
-              variant="secondary"
-              className="h-9 px-4 text-xs"
-              onClick={handleSendMessage}
-            >
-              <MessageSquare size={15} />
-              <span>Mensagem</span>
-            </Button>
-          )}
           <Button
             disabled={isSyncing || showSyncSuccess}
             className={cn(

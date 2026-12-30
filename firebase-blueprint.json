@@ -47,6 +47,281 @@
         "ownerId": { "type": "string" }
       },
       "required": ["clientId", "title", "value", "ownerId"]
+    },
+    "PartnerConfig": {
+      "title": "PartnerConfig",
+      "description": "Global editable rules for tiers, Founding Partners, First Commission Boost, and referral program",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "tiers": { "type": "array" },
+        "founding": { "type": "object" },
+        "firstCommissionBoost": { "type": "object" },
+        "referrals": { "type": "object" },
+        "referralBaseUrl": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["tiers", "founding", "firstCommissionBoost", "referrals", "updatedAt"]
+    },
+    "Partner": {
+      "title": "Partner",
+      "description": "Registered Vela Partner profile, status, tier, recovery/progression counters, Founding flag, referral code, and balance",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "company": { "type": "string", "maxLength": 120 },
+        "area": { "type": "string", "maxLength": 80 },
+        "nif": { "type": "string", "maxLength": 30 },
+        "iban": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["active", "inactive", "suspended", "banned"] },
+        "statusReason": { "type": "string", "maxLength": 500 },
+        "tier": { "type": "string", "enum": ["Standard", "Bronze", "Silver", "Gold", "Elite"] },
+        "isFounding": { "type": "boolean" },
+        "foundingSlot": { "type": "number" },
+        "foundingJoinedAt": { "type": "string", "maxLength": 40 },
+        "foundingBenefitsOverride": { "type": "string", "maxLength": 1000 },
+        "boostStatus": { "type": "string", "enum": ["none", "eligible", "used", "expired", "founding_override"] },
+        "boostKind": { "type": "string", "enum": ["none", "standard", "founding"] },
+        "boostExpiresAt": { "type": "string", "maxLength": 40 },
+        "boostUsedAt": { "type": "string", "maxLength": 40 },
+        "boostDealId": { "type": "string", "maxLength": 128 },
+        "referralCode": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Za-z0-9_-]+$" },
+        "referredByPartnerId": { "type": "string", "maxLength": 128 },
+        "referralWindowStartAt": { "type": "string", "maxLength": 40 },
+        "referralWindowEndsAt": { "type": "string", "maxLength": 40 },
+        "totalDealsWon": { "type": "number" },
+        "totalDealsValue": { "type": "number" },
+        "progressionVolume": { "type": "number" },
+        "inRecovery": { "type": "boolean" },
+        "recoveryTargetVolume": { "type": "number" },
+        "recoveryAccumulatedVolume": { "type": "number" },
+        "recoveryPreviousTier": { "type": "string", "maxLength": 40 },
+        "recoveryDeadlineAt": { "type": "string", "maxLength": 40 },
+        "availableBalance": { "type": "number" },
+        "totalCommissionsGenerated": { "type": "number" },
+        "totalCommissionsPaid": { "type": "number" },
+        "lastDealClosedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["name", "email", "status", "tier", "isFounding", "boostStatus", "referralCode", "availableBalance", "progressionVolume", "recoveryAccumulatedVolume", "inRecovery", "createdAt", "updatedAt"]
+    },
+    "PartnerMeeting": {
+      "title": "PartnerMeeting",
+      "description": "Qualified meeting scheduled via a Vela Partner (clicks never count as meetings)",
+      "type": "object",
+      "properties": {
+        "partnerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "partnerName": { "type": "string", "maxLength": 120 },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "clientContact": { "type": "string", "maxLength": 160 },
+        "service": { "type": "string", "maxLength": 120 },
+        "area": { "type": "string", "maxLength": 80 },
+        "channel": { "type": "string", "maxLength": 80 },
+        "scheduledAt": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["scheduled", "completed", "no_show", "cancelled"] },
+        "linkedDealId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["partnerId", "clientName", "status", "scheduledAt", "createdAt", "updatedAt"]
+    },
+    "PartnerDeal": {
+      "title": "PartnerDeal",
+      "description": "Deal attributed to a partner with deduplication key preventing double counting",
+      "type": "object",
+      "properties": {
+        "dedupKey": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "partnerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "partnerName": { "type": "string", "maxLength": 120 },
+        "meetingId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "service": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "area": { "type": "string", "maxLength": 80 },
+        "channel": { "type": "string", "maxLength": 80 },
+        "value": { "type": "number" },
+        "status": { "type": "string", "enum": ["open", "won", "lost", "cancelled"] },
+        "processedFinancially": { "type": "boolean" },
+        "processedAt": { "type": "string", "maxLength": 40 },
+        "closedAt": { "type": "string", "maxLength": 40 },
+        "appliedToRecovery": { "type": "boolean" },
+        "recoveryAmountUsed": { "type": "number" },
+        "progressionAmountUsed": { "type": "number" },
+        "benefitId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["dedupKey", "partnerId", "clientName", "service", "value", "status", "processedFinancially", "createdAt", "updatedAt"]
+    },
+    "PartnerCommission": {
+      "title": "PartnerCommission",
+      "description": "Commission, boost, mission reward, referral payout, or manual adjustment ledger record",
+      "type": "object",
+      "properties": {
+        "partnerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "partnerName": { "type": "string", "maxLength": 120 },
+        "dealId": { "type": "string", "maxLength": 128 },
+        "sourcePartnerId": { "type": "string", "maxLength": 128 },
+        "missionId": { "type": "string", "maxLength": 128 },
+        "source": { "type": "string", "enum": ["standard", "first_commission_boost", "founding_boost", "mission_reward", "referral", "manual_adjustment"] },
+        "baseAmount": { "type": "number" },
+        "ratePercent": { "type": "number" },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "paid", "voided"] },
+        "payoutId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 400 },
+        "isManualCorrection": { "type": "boolean" },
+        "correctionReason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "paidAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["partnerId", "source", "amount", "status", "createdAt", "updatedAt"]
+    },
+    "PartnerPayout": {
+      "title": "PartnerPayout",
+      "description": "Recorded settlement/payout made to a Vela Partner",
+      "type": "object",
+      "properties": {
+        "partnerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "partnerName": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "commissionIds": { "type": "array" },
+        "method": { "type": "string", "maxLength": 60 },
+        "reference": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "paidAt": { "type": "string", "maxLength": 40 },
+        "processedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["partnerId", "amount", "method", "paidAt", "processedBy", "createdAt"]
+    },
+    "PartnerTierHistory": {
+      "title": "PartnerTierHistory",
+      "description": "Immutable history of partner tier upgrades, demotions, recovery transitions, and manual overrides",
+      "type": "object",
+      "properties": {
+        "partnerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "partnerName": { "type": "string", "maxLength": 120 },
+        "previousTier": { "type": "string", "maxLength": 40 },
+        "newTier": { "type": "string", "maxLength": 40 },
+        "changeType": { "type": "string", "enum": ["upgrade", "demotion_inactivity", "recovery_started", "recovery_completed", "manual"] },
+        "reason": { "type": "string", "maxLength": 500 },
+        "dealId": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["partnerId", "previousTier", "newTier", "changeType", "reason", "actorEmail", "createdAt"]
+    },
+    "PartnerMission": {
+      "title": "PartnerMission",
+      "description": "Vela Mission definition with eligibility rules, rewards, slots, trigger, and repeatability",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["draft", "active", "paused", "archived"] },
+        "triggerType": { "type": "string", "enum": ["meeting_scheduled", "deal_won"] },
+        "rewardAmount": { "type": "number" },
+        "rewardDescription": { "type": "string", "maxLength": 300 },
+        "targetCount": { "type": "number" },
+        "maxSlots": { "type": "number" },
+        "claimedSlots": { "type": "number" },
+        "repeatable": { "type": "boolean" },
+        "startsAt": { "type": "string", "maxLength": 40 },
+        "endsAt": { "type": "string", "maxLength": 40 },
+        "eligibilityService": { "type": "string", "maxLength": 120 },
+        "eligibilityMinDealValue": { "type": "number" },
+        "eligibilityArea": { "type": "string", "maxLength": 80 },
+        "eligibilityChannel": { "type": "string", "maxLength": 80 },
+        "exclusiveTiers": { "type": "array" },
+        "exclusivePartnerIds": { "type": "array" },
+        "onlyFounding": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["title", "status", "triggerType", "rewardAmount", "targetCount", "repeatable", "claimedSlots", "createdAt", "updatedAt"]
+    },
+    "PartnerMissionProgress": {
+      "title": "PartnerMissionProgress",
+      "description": "Partner participation, progress count, completions, and awarded rewards per mission",
+      "type": "object",
+      "properties": {
+        "missionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "missionTitle": { "type": "string", "maxLength": 140 },
+        "partnerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "partnerName": { "type": "string", "maxLength": 120 },
+        "currentCount": { "type": "number" },
+        "completions": { "type": "number" },
+        "totalRewarded": { "type": "number" },
+        "status": { "type": "string", "enum": ["in_progress", "completed"] },
+        "lastEventId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["missionId", "partnerId", "currentCount", "completions", "totalRewarded", "status", "updatedAt", "createdAt"]
+    },
+    "PartnerToolkitItem": {
+      "title": "PartnerToolkitItem",
+      "description": "Commercial toolkit materials, sales deck, WhatsApp templates, and resource links synced to Vela Partners",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["presentation", "document", "whatsapp_template", "link"] },
+        "description": { "type": "string", "maxLength": 600 },
+        "content": { "type": "string", "maxLength": 4000 },
+        "url": { "type": "string", "maxLength": 500 },
+        "sortOrder": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["title", "category", "active", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "PartnerNotification": {
+      "title": "PartnerNotification",
+      "description": "In-app and SMTP email communications targeted to individual partners, tiers, Founding Partners, or all",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "kind": { "type": "string", "enum": ["mission", "campaign", "incentive", "announcement", "direct"] },
+        "audienceType": { "type": "string", "enum": ["all", "tier", "founding", "individual"] },
+        "targetTier": { "type": "string", "maxLength": 40 },
+        "targetPartnerIds": { "type": "array" },
+        "recipientCount": { "type": "number" },
+        "channels": { "type": "string", "enum": ["in_app", "email", "both"] },
+        "emailStatus": { "type": "string", "enum": ["skipped", "sent", "partial", "not_configured", "failed"] },
+        "emailError": { "type": "string", "maxLength": 400 },
+        "sentBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["title", "message", "kind", "audienceType", "channels", "recipientCount", "sentBy", "createdAt"]
+    },
+    "PartnerAuditLog": {
+      "title": "PartnerAuditLog",
+      "description": "Immutable administrative audit trail for manual team changes",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "entityType": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entityLabel": { "type": "string", "maxLength": 160 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "beforeSummary": { "type": "string", "maxLength": 1500 },
+        "afterSummary": { "type": "string", "maxLength": 1500 },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["action", "entityType", "entityId", "actorEmail", "actorUid", "createdAt"]
     }
   },
   "firestore": {
@@ -57,6 +332,54 @@
     "/proposals/{proposalId}": {
       "schema": "Proposal",
       "description": "Proposals collection"
+    },
+    "/partner_config/{configId}": {
+      "schema": "PartnerConfig",
+      "description": "Global editable Vela Partners configuration rules"
+    },
+    "/partners/{partnerId}": {
+      "schema": "Partner",
+      "description": "Vela Partners registered partner records"
+    },
+    "/partner_meetings/{meetingId}": {
+      "schema": "PartnerMeeting",
+      "description": "Meetings scheduled through Vela Partners"
+    },
+    "/partner_deals/{dealId}": {
+      "schema": "PartnerDeal",
+      "description": "Deals attributed to Vela Partners with deduplication"
+    },
+    "/partner_commissions/{commissionId}": {
+      "schema": "PartnerCommission",
+      "description": "Commission and reward ledger entries"
+    },
+    "/partner_payouts/{payoutId}": {
+      "schema": "PartnerPayout",
+      "description": "Partner payout settlement records"
+    },
+    "/partner_tier_history/{historyId}": {
+      "schema": "PartnerTierHistory",
+      "description": "Partner tier transition history"
+    },
+    "/partner_missions/{missionId}": {
+      "schema": "PartnerMission",
+      "description": "Vela Missions definitions"
+    },
+    "/partner_mission_progress/{progressId}": {
+      "schema": "PartnerMissionProgress",
+      "description": "Per-partner mission progress and awards"
+    },
+    "/partner_toolkit_items/{itemId}": {
+      "schema": "PartnerToolkitItem",
+      "description": "Partner Toolkit materials synced to Vela Partners"
+    },
+    "/partner_notifications/{notificationId}": {
+      "schema": "PartnerNotification",
+      "description": "In-app and email communications to partners"
+    },
+    "/partner_audit_logs/{logId}": {
+      "schema": "PartnerAuditLog",
+      "description": "Immutable audit log of manual administrative actions"
     }
   }
 }

@@ -151,7 +151,6 @@ export interface Client {
   proposal?: Proposal;
   clientDriveFolderId?: string;
   driveFolderId?: string;
-  chatSpaceId?: string;
   hasDashboardAccess?: boolean;
   clientUsers?: ClientUser[];
   clientEmails?: string[];

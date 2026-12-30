@@ -30,7 +30,6 @@ interface WorkspaceContextType {
   syncStatus: {
     drive: boolean;
     calendar: boolean;
-    chat: boolean;
     sheets: boolean;
   };
   syncError: string | null;
@@ -70,9 +69,6 @@ interface WorkspaceContextType {
   updateMeeting: (meetingId: string, startTime: string, hostingerLinks?: MeetingHostingerLink[]) => Promise<any>;
   deleteMeeting: (meetingId: string) => Promise<any>;
   getClientFiles: (folderId: string) => Promise<any[]>;
-  getOrCreateChatSpace: (client: Client) => Promise<string>;
-  getChatMessages: (spaceId: string) => Promise<any[]>;
-  sendChatMessage: (spaceId: string, text: string) => Promise<any>;
   deleteFile: (fileId: string) => Promise<void>;
   createProposal: (proposalData: Partial<Proposal>) => Promise<string | undefined>;
 }
@@ -87,9 +83,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [status, setStatus] = useState({
     drive: false,
     calendar: false,
-    chat: true, // Default to true as DM fallback always works
-    sheets: false,
-    chatRestricted: false // New state to track API failures
+    sheets: false
   });
 
   const [isSyncing, setIsSyncing] = useState(false);
@@ -1924,59 +1918,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
-  const getOrCreateChatSpace = async (client: Client) => {
-    if (!accessToken) throw new Error("Not authenticated");
-    
-    if (client.chatSpaceId) {
-      return client.chatSpaceId;
-    }
-
-    if (status.chatRestricted) {
-      throw new Error('CHAT_APP_NOT_CONFIGURED');
-    }
-
-    try {
-      const res = await workspaceAPI.chat.listSpaces(accessToken);
-      const existing = res.spaces?.find((s: any) => s.displayName === `Vela: ${client.name}`);
-      if (existing) {
-        await firestore.update('clients', client.id, { chatSpaceId: existing.name });
-        return existing.name;
-      }
-
-      const newSpace = await workspaceAPI.chat.createSpace(accessToken, {
-        spaceType: 'SPACE',
-        displayName: `Vela: ${client.name}`
-      });
-      
-      await firestore.update('clients', client.id, { chatSpaceId: newSpace.name });
-      return newSpace.name;
-    } catch (e: any) {
-      if (e.message?.includes('Chat app not found') || e.message?.includes('404')) {
-        setStatus(prev => ({ ...prev, chatRestricted: true }));
-        throw new Error('CHAT_APP_NOT_CONFIGURED');
-      }
-      return handleAuthError(e);
-    }
-  };
-  
-  const getChatMessages = async (spaceId: string) => {
-    if (!accessToken) throw new Error("Not authenticated");
-    try {
-      const res = await workspaceAPI.chat.listMessages(accessToken, spaceId);
-      return res.messages || [];
-    } catch (e: any) {
-      if (!e.message?.includes('404')) {
-        console.warn("Fetch chat messages issue:", e.message || e);
-      }
-      return [];
-    }
-  };
-
-  const sendChatMessage = async (spaceId: string, text: string) => {
-    if (!accessToken) throw new Error("Not authenticated");
-    return workspaceAPI.chat.createMessage(accessToken, spaceId, text);
-  };
-
   const setToken = (token: string | null) => {
     updateAccessToken(token);
   };
@@ -2027,9 +1968,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       updateMeeting,
       deleteMeeting,
       getClientFiles,
-      getOrCreateChatSpace,
-      getChatMessages,
-      sendChatMessage,
       createProposal,
       deleteFile,
       syncClientsToSheets,
