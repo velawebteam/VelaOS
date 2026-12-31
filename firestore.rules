@@ -123,7 +123,8 @@ service cloud.firestore {
           'recoveryAccumulatedVolume', 'inRecovery', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'name', 'email', 'phone', 'company', 'area', 'nif', 'iban', 'notes',
+          'id', 'name', 'email', 'phone', 'company', 'area', 'nif', 'iban',
+          'acquisitionSource', 'acquisitionSourceOther', 'notes',
           'status', 'statusReason', 'tier', 'isFounding', 'foundingSlot',
           'foundingJoinedAt', 'foundingBenefitsOverride', 'boostStatus', 'boostKind',
           'boostExpiresAt', 'boostUsedAt', 'boostDealId', 'referralCode',
@@ -153,6 +154,8 @@ service cloud.firestore {
         isOptString(data, 'area', 80) &&
         isOptString(data, 'nif', 30) &&
         isOptString(data, 'iban', 40) &&
+        isOptString(data, 'acquisitionSource', 80) &&
+        isOptString(data, 'acquisitionSourceOther', 200) &&
         isOptString(data, 'notes', 2000) &&
         isOptString(data, 'statusReason', 500) &&
         isOptNumber(data, 'foundingSlot') &&
@@ -443,7 +446,8 @@ service cloud.firestore {
       allow update: if isPartnerAdmin() && isValidId(partnerId) && isValidPartner(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'email', 'phone', 'company', 'area', 'nif', 'iban', 'notes',
+          'name', 'email', 'phone', 'company', 'area', 'nif', 'iban',
+          'acquisitionSource', 'acquisitionSourceOther', 'notes',
           'status', 'statusReason', 'tier', 'isFounding', 'foundingSlot',
           'foundingJoinedAt', 'foundingBenefitsOverride', 'boostStatus', 'boostKind',
           'boostExpiresAt', 'boostUsedAt', 'boostDealId', 'referralCode',

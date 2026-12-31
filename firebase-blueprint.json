@@ -76,6 +76,8 @@
         "area": { "type": "string", "maxLength": 80 },
         "nif": { "type": "string", "maxLength": 30 },
         "iban": { "type": "string", "maxLength": 40 },
+        "acquisitionSource": { "type": "string", "maxLength": 80 },
+        "acquisitionSourceOther": { "type": "string", "maxLength": 200 },
         "notes": { "type": "string", "maxLength": 2000 },
         "status": { "type": "string", "enum": ["active", "inactive", "suspended", "banned"] },
         "statusReason": { "type": "string", "maxLength": 500 },

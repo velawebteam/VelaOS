@@ -22,6 +22,7 @@ import {
   PartnerStatus,
   PartnerTier,
   PARTNER_TIERS,
+  PARTNER_ACQUISITION_SOURCES,
 } from '../../types/partners';
 import {
   BOOST_STATUS_META,
@@ -30,6 +31,8 @@ import {
   DEAL_STATUS_META,
   formatDatePT,
   formatEUR,
+  formatAcquisitionSource,
+  normalizeAcquisitionSource,
   MEETING_STATUS_META,
   STATUS_META,
   TIER_COLORS,
@@ -69,6 +72,7 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | PartnerStatus>('all');
   const [tierFilter, setTierFilter] = useState<'all' | PartnerTier>('all');
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [foundingOnly, setFoundingOnly] = useState(false);
 
   const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(null);
@@ -97,6 +101,8 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
   const [formFounding, setFormFounding] = useState(false);
   const [formReferredBy, setFormReferredBy] = useState('');
   const [formCode, setFormCode] = useState('');
+  const [formSource, setFormSource] = useState('');
+  const [formSourceOther, setFormSourceOther] = useState('');
   const [formBalance, setFormBalance] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [formReason, setFormReason] = useState('');
@@ -108,16 +114,24 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
     return partners.filter((p) => {
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
       if (tierFilter !== 'all' && p.tier !== tierFilter) return false;
+      if (sourceFilter !== 'all') {
+        const normalized = normalizeAcquisitionSource(p.acquisitionSource) || '';
+        if (sourceFilter === '__none__' ? Boolean(normalized) : normalized !== sourceFilter) {
+          return false;
+        }
+      }
       if (foundingOnly && !p.isFounding) return false;
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
         p.email.toLowerCase().includes(q) ||
         (p.company || '').toLowerCase().includes(q) ||
-        p.referralCode.toLowerCase().includes(q)
+        p.referralCode.toLowerCase().includes(q) ||
+        (p.acquisitionSource || '').toLowerCase().includes(q) ||
+        (p.acquisitionSourceOther || '').toLowerCase().includes(q)
       );
     });
-  }, [partners, search, statusFilter, tierFilter, foundingOnly]);
+  }, [partners, search, statusFilter, tierFilter, sourceFilter, foundingOnly]);
 
   const selectedPartner = useMemo(
     () => partners.find((p) => p.id === selectedPartnerId) || null,
@@ -137,6 +151,8 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
     setFormFounding(false);
     setFormReferredBy('');
     setFormCode('');
+    setFormSource('');
+    setFormSourceOther('');
     setFormBalance('0');
     setFormNotes('');
     setFormReason('');
@@ -156,6 +172,8 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
     setFormFounding(p.isFounding);
     setFormReferredBy(p.referredByPartnerId || '');
     setFormCode(p.referralCode);
+    setFormSource(normalizeAcquisitionSource(p.acquisitionSource) || '');
+    setFormSourceOther(p.acquisitionSourceOther || '');
     setFormBalance(String(p.availableBalance ?? 0));
     setFormNotes(p.notes || '');
     setFormReason('');
@@ -183,7 +201,9 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
             iban: formIban.trim(),
             tier: formTier,
             referredByPartnerId: formReferredBy || undefined,
-            referralCode: formCode.trim().toUpperCase() || editingPartner.referralCode,
+            referralCode: formCode.trim() || editingPartner.referralCode,
+            acquisitionSource: formSource || '',
+            acquisitionSourceOther: formSource === 'Outro' ? formSourceOther.trim() : '',
             availableBalance: Number.isFinite(Number(formBalance))
               ? Number(formBalance)
               : editingPartner.availableBalance,
@@ -206,6 +226,8 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
             isFounding: formFounding,
             referredByPartnerId: formReferredBy || undefined,
             referralCode: formCode.trim() || undefined,
+            acquisitionSource: formSource || undefined,
+            acquisitionSourceOther: formSource === 'Outro' ? formSourceOther.trim() : undefined,
             notes: formNotes.trim(),
           },
           config,
@@ -313,6 +335,17 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
               <option key={t} value={t}>{t}</option>
             ))}
           </Select>
+          <Select
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+            containerClassName="w-44"
+          >
+            <option value="all">Todas origens</option>
+            {PARTNER_ACQUISITION_SOURCES.map((src) => (
+              <option key={src} value={src}>{src}</option>
+            ))}
+            <option value="__none__">Sem origem indicada</option>
+          </Select>
           <button
             type="button"
             onClick={() => setFoundingOnly((v) => !v)}
@@ -364,6 +397,7 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
                   <th className="py-3 px-4">Parceiro</th>
                   <th className="py-3 px-3">Estado</th>
                   <th className="py-3 px-3">Nível</th>
+                  <th className="py-3 px-3">Origem</th>
                   <th className="py-3 px-3 text-right">Negócios</th>
                   <th className="py-3 px-3 text-right">Volume</th>
                   <th className="py-3 px-3 text-right">Saldo disp.</th>
@@ -404,6 +438,9 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
                         {p.inRecovery && (
                           <span className="block text-[10px] text-amber-400">Em recuperação</span>
                         )}
+                      </td>
+                      <td className="py-3 px-3 text-zinc-300 max-w-[170px] truncate" title={formatAcquisitionSource(p.acquisitionSource, p.acquisitionSourceOther)}>
+                        {formatAcquisitionSource(p.acquisitionSource, p.acquisitionSourceOther)}
                       </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums text-zinc-300">
                         {p.totalDealsWon || 0}
@@ -564,6 +601,12 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
                   <p><span className="text-zinc-500">Último negócio fechado:</span> <span className="text-zinc-200 tabular-nums">{formatDatePT(selectedPartner.lastDealClosedAt)}</span></p>
                   <p><span className="text-zinc-500">Volume de progressão:</span> <span className="text-zinc-200 font-mono tabular-nums">{formatEUR(selectedPartner.progressionVolume)}</span></p>
                   <p><span className="text-zinc-500">Convidado por:</span> <span className="text-zinc-200">{partners.find((x) => x.id === selectedPartner.referredByPartnerId)?.name || '—'}</span></p>
+                  <p className="sm:col-span-2">
+                    <span className="text-zinc-500">Origem (como conheceu a Vela):</span>{' '}
+                    <span className="text-zinc-200">
+                      {formatAcquisitionSource(selectedPartner.acquisitionSource, selectedPartner.acquisitionSourceOther)}
+                    </span>
+                  </p>
                 </div>
 
                 {selectedPartner.inRecovery && (
@@ -764,6 +807,20 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
                   <option key={p.id} value={p.id}>{p.name} ({p.referralCode})</option>
                 ))}
             </Select>
+            <Select label="Origem (como conheceu a Vela)" value={formSource} onChange={(e) => setFormSource(e.target.value)}>
+              <option value="">Não indicada</option>
+              {PARTNER_ACQUISITION_SOURCES.map((src) => (
+                <option key={src} value={src}>{src}</option>
+              ))}
+            </Select>
+            {formSource === 'Outro' && (
+              <Input
+                label="Especifique outra origem"
+                value={formSourceOther}
+                onChange={(e) => setFormSourceOther(e.target.value)}
+                placeholder="Ex: Evento local, podcast, etc."
+              />
+            )}
           </div>
 
           {!editingPartner && (

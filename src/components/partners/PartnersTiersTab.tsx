@@ -117,7 +117,7 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
               Configuração de Níveis (Standard → Elite)
             </h3>
             <p className="text-[11px] text-zinc-400 mt-0.5">
-              O valor acumulado para recuperação de nível pode ser atingido através de vários negócios e nunca contribui simultaneamente para progressão ao nível seguinte.
+              Só é possível subir um nível por cada negócio fechado (mesmo que o volume acumulado já ultrapasse patamares seguintes). O valor de recuperação nunca contribui simultaneamente para progressão.
             </p>
           </div>
           <Button onClick={handleSaveRules} disabled={savingRules}>

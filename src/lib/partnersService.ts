@@ -40,7 +40,12 @@ import {
   NotificationKind,
   WebhookInboxItem,
 } from '../types/partners';
-import { round2, slugifyDedupKey, generateReferralCode } from './partnersFormat';
+import {
+  round2,
+  slugifyDedupKey,
+  generateReferralCode,
+  normalizeAcquisitionSource,
+} from './partnersFormat';
 
 const CONFIG_DOC_ID = 'default';
 
@@ -380,6 +385,8 @@ export async function createPartner(
     area?: string;
     nif?: string;
     iban?: string;
+    acquisitionSource?: string;
+    acquisitionSourceOther?: string;
     notes?: string;
     tier?: PartnerTier;
     isFounding?: boolean;
@@ -432,6 +439,8 @@ export async function createPartner(
     area: input.area?.trim().slice(0, 80),
     nif: input.nif?.trim().slice(0, 30),
     iban: input.iban?.trim().slice(0, 40),
+    acquisitionSource: normalizeAcquisitionSource(input.acquisitionSource),
+    acquisitionSourceOther: input.acquisitionSourceOther?.trim().slice(0, 200) || undefined,
     notes: input.notes?.trim().slice(0, 2000),
     status: 'active',
     tier: input.tier || 'Standard',
@@ -466,7 +475,7 @@ export async function createPartner(
       entityType: 'partners',
       entityId: id,
       entityLabel: data.name,
-      afterSummary: `Nível: ${data.tier} · Founding: ${data.isFounding ? 'Sim' : 'Não'} · Código: ${data.referralCode}`,
+      afterSummary: `Nível: ${data.tier} · Founding: ${data.isFounding ? 'Sim' : 'Não'} · Código: ${data.referralCode}${data.acquisitionSource ? ` · Origem: ${data.acquisitionSource}` : ''}`,
     });
     return { id, ...data };
   } catch (err) {
@@ -1155,14 +1164,14 @@ export async function createOrClosePartnerDeal(
         progressionAmountUsed = dealValue;
         nextProgressionVolume = round2(nextProgressionVolume + dealValue);
 
+        // A partner can only advance ONE tier per closed deal (even if accumulated volume exceeds higher tiers)
         const currentIdx = PARTNER_TIERS.indexOf(partner.tier);
-        for (let i = PARTNER_TIERS.length - 1; i > currentIdx; i--) {
-          const candidateTier = PARTNER_TIERS[i];
-          const rule = config.tiers.find((t) => t.tier === candidateTier);
+        if (currentIdx >= 0 && currentIdx < PARTNER_TIERS.length - 1) {
+          const nextCandidateTier = PARTNER_TIERS[currentIdx + 1];
+          const rule = config.tiers.find((t) => t.tier === nextCandidateTier);
           if (rule && nextProgressionVolume >= rule.minProgressionVolume) {
-            nextTier = candidateTier;
-            upgradedToTier = candidateTier;
-            break;
+            nextTier = nextCandidateTier;
+            upgradedToTier = nextCandidateTier;
           }
         }
 
@@ -1985,6 +1994,8 @@ export async function syncWebhookInboxItems(params: {
         phone: p.phone,
         company: p.company,
         area: p.area,
+        acquisitionSource: p.acquisitionSource,
+        acquisitionSourceOther: p.acquisitionSourceOther,
         notes: p.notes
           ? `[Origem: agencia-vela.com] ${p.notes}`
           : '[Origem: agencia-vela.com]',

@@ -48,6 +48,20 @@ export const PARTNER_CHANNELS = [
   'Outro',
 ];
 
+export const PARTNER_ACQUISITION_SOURCES = [
+  'Instagram',
+  'Facebook',
+  'LinkedIn',
+  'Google/Pesquisa',
+  'Recomendação pela IA',
+  'Recomendação de um amigo',
+  'Equipa da Agência Vela',
+  'Sou cliente',
+  'Outro',
+] as const;
+
+export type PartnerAcquisitionSource = (typeof PARTNER_ACQUISITION_SOURCES)[number];
+
 export interface TierRule {
   tier: PartnerTier;
   commissionPercent: number;
@@ -102,6 +116,8 @@ export interface Partner {
   area?: string;
   nif?: string;
   iban?: string;
+  acquisitionSource?: string;
+  acquisitionSourceOther?: string;
   notes?: string;
   status: PartnerStatus;
   statusReason?: string;

@@ -10,8 +10,8 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { Modal, GlassCard, Badge, Button, Select } from '../UI';
-import { Partner, WebhookInboxItem } from '../../types/partners';
-import { formatDateTimePT } from '../../lib/partnersFormat';
+import { Partner, PARTNER_ACQUISITION_SOURCES, WebhookInboxItem } from '../../types/partners';
+import { formatAcquisitionSource, formatDateTimePT } from '../../lib/partnersFormat';
 import {
   ackWebhookInboxItem,
   extractFriendlyError,
@@ -74,6 +74,8 @@ export const SiteIntegrationModal: React.FC<SiteIntegrationModalProps> = ({
       area: 'Porto',
       referralCode: 'vp-a1b2c3',
       referredByCode: 'vp-x9y8z7',
+      acquisitionSource: 'Instagram',
+      acquisitionSourceOther: '',
     },
     null,
     2
@@ -236,6 +238,17 @@ export const SiteIntegrationModal: React.FC<SiteIntegrationModalProps> = ({
                           : item.payload.service || 'Serviço não indicado'}{' '}
                         · {formatDateTimePT(item.receivedAt)}
                       </p>
+                      {item.kind === 'partner' && (item.payload.acquisitionSource || item.payload.acquisitionSourceOther) && (
+                        <p className="text-[11px] text-zinc-300">
+                          Origem:{' '}
+                          <span className="font-semibold text-white">
+                            {formatAcquisitionSource(
+                              item.payload.acquisitionSource,
+                              item.payload.acquisitionSourceOther
+                            )}
+                          </span>
+                        </p>
+                      )}
                       {item.note && (
                         <p className="text-[11px] text-amber-300 flex items-center gap-1.5">
                           <AlertTriangle size={12} className="shrink-0" />
@@ -332,6 +345,12 @@ export const SiteIntegrationModal: React.FC<SiteIntegrationModalProps> = ({
                   {copiedKey === 'json-partner' ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
                 </button>
               </div>
+              <p className="text-[10px] text-zinc-500 leading-relaxed">
+                Valores aceites em <code className="text-zinc-300 font-mono">acquisitionSource</code>:{' '}
+                {PARTNER_ACQUISITION_SOURCES.join(' · ')}. Se escolher <strong className="text-zinc-400">Outro</strong>, envie o texto em{' '}
+                <code className="text-zinc-300 font-mono">acquisitionSourceOther</code>; se for <strong className="text-zinc-400">Recomendação de um amigo</strong>, envie o código do parceiro em{' '}
+                <code className="text-zinc-300 font-mono">referredByCode</code>.
+              </p>
             </div>
 
             <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.07] space-y-2">

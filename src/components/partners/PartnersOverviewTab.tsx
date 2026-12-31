@@ -29,7 +29,7 @@ import {
   PartnerMission,
   PARTNER_TIERS,
 } from '../../types/partners';
-import { formatEUR } from '../../lib/partnersFormat';
+import { formatEUR, normalizeAcquisitionSource } from '../../lib/partnersFormat';
 
 interface PartnersOverviewTabProps {
   partners: Partner[];
@@ -131,6 +131,21 @@ export const PartnersOverviewTab: React.FC<PartnersOverviewTabProps> = ({
       tier,
       parceiros: partners.filter((p) => p.tier === tier).length,
     }));
+  }, [partners]);
+
+  const sourceBreakdown = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of partners) {
+      const src = normalizeAcquisitionSource(p.acquisitionSource) || 'Não indicada';
+      counts.set(src, (counts.get(src) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([label, count]) => ({
+        label,
+        count,
+        pct: partners.length > 0 ? Math.round((count / partners.length) * 100) : 0,
+      }))
+      .sort((a, b) => b.count - a.count);
   }, [partners]);
 
   const evolutionSeries = useMemo(() => {
@@ -391,6 +406,48 @@ export const PartnersOverviewTab: React.FC<PartnersOverviewTabProps> = ({
           </div>
         </GlassCard>
       </div>
+
+      {/* Partner Acquisition Sources */}
+      {partners.length > 0 && (
+        <GlassCard className="p-5">
+          <div className="mb-4 flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h3 className="text-sm font-display font-semibold uppercase tracking-wide text-white">
+                Origem dos Parceiros
+              </h3>
+              <p className="text-[11px] text-zinc-500">
+                Canais indicados no formulário de inscrição (agencia-vela.com) ou manualmente
+              </p>
+            </div>
+            <span className="text-[11px] text-zinc-500 font-mono tabular-nums">
+              {partners.length} {partners.length === 1 ? 'parceiro' : 'parceiros'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {sourceBreakdown.map((item) => (
+              <div
+                key={item.label}
+                className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-zinc-200 font-medium truncate" title={item.label}>
+                    {item.label}
+                  </span>
+                  <span className="font-mono tabular-nums text-zinc-400 shrink-0">
+                    <strong className="text-white">{item.count}</strong> ({item.pct}%)
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                  <div
+                    className="h-full bg-vela-red rounded-full transition-all duration-300"
+                    style={{ width: `${Math.max(4, item.pct)}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </GlassCard>
+      )}
     </div>
   );
 };

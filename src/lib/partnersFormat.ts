@@ -188,3 +188,63 @@ export function monthsSince(iso?: string | null): number | null {
 export function round2(n: number): number {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
+
+const ACQUISITION_SOURCE_ALIASES: Record<string, string> = {
+  instagram: 'Instagram',
+  ig: 'Instagram',
+  facebook: 'Facebook',
+  fb: 'Facebook',
+  linkedin: 'LinkedIn',
+  'google/pesquisa': 'Google/Pesquisa',
+  google: 'Google/Pesquisa',
+  pesquisa: 'Google/Pesquisa',
+  search: 'Google/Pesquisa',
+  'google/search': 'Google/Pesquisa',
+  'recomendacao pela ia': 'Recomendação pela IA',
+  'recomendacao ia': 'Recomendação pela IA',
+  ia: 'Recomendação pela IA',
+  ai: 'Recomendação pela IA',
+  chatgpt: 'Recomendação pela IA',
+  gemini: 'Recomendação pela IA',
+  'ai_recommendation': 'Recomendação pela IA',
+  'recomendacao de um amigo': 'Recomendação de um amigo',
+  'recomendacao de um amigo ao partner': 'Recomendação de um amigo',
+  'recomendacao de um amigo/parceiro': 'Recomendação de um amigo',
+  'recomendacao de amigo': 'Recomendação de um amigo',
+  'recomendacao de parceiro': 'Recomendação de um amigo',
+  amigo: 'Recomendação de um amigo',
+  friend: 'Recomendação de um amigo',
+  referral: 'Recomendação de um amigo',
+  'equipa da agencia vela': 'Equipa da Agência Vela',
+  'equipa vela': 'Equipa da Agência Vela',
+  'equipa': 'Equipa da Agência Vela',
+  team: 'Equipa da Agência Vela',
+  vela_team: 'Equipa da Agência Vela',
+  'sou cliente': 'Sou cliente',
+  cliente: 'Sou cliente',
+  client: 'Sou cliente',
+  existing_client: 'Sou cliente',
+  outro: 'Outro',
+  other: 'Outro',
+};
+
+export function normalizeAcquisitionSource(raw?: string | null): string | undefined {
+  const cleaned = String(raw || '').trim().slice(0, 80);
+  if (!cleaned) return undefined;
+  const key = cleaned
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+  return ACQUISITION_SOURCE_ALIASES[key] || cleaned;
+}
+
+export function formatAcquisitionSource(source?: string | null, other?: string | null): string {
+  const cleanSource = normalizeAcquisitionSource(source);
+  const cleanOther = String(other || '').trim();
+  if (!cleanSource) return cleanOther ? `Outro: ${cleanOther}` : '—';
+  if (cleanSource === 'Outro' && cleanOther) return `Outro: ${cleanOther}`;
+  if (cleanOther && cleanSource !== 'Recomendação de um amigo') return `${cleanSource} (${cleanOther})`;
+  return cleanSource;
+}
+

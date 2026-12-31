@@ -385,7 +385,18 @@ export function registerPartnersRoutes(app: Express): void {
     const phone = sanitizeText(body.phone, 40);
     const company = sanitizeText(body.company, 120);
     const area = sanitizeText(body.area, 80);
-    const referredByCode = sanitizeText(body.referredByCode, 40);
+    const referredByCode = sanitizeText(
+      body.referredByCode || body.friendCode || body.referrerCode,
+      40
+    );
+    const acquisitionSource = sanitizeText(
+      body.acquisitionSource || body.source || body.howDidYouHear || body.origin,
+      80
+    );
+    const acquisitionSourceOther = sanitizeText(
+      body.acquisitionSourceOther || body.sourceOther || body.otherSource || body.sourceDetails,
+      200
+    );
     const notes = sanitizeText(body.notes, 1000);
     const rawEventId = sanitizeText(body.sourceEventId, 120);
 
@@ -444,6 +455,8 @@ export function registerPartnersRoutes(app: Express): void {
         ...(company ? { company } : {}),
         ...(area ? { area } : {}),
         ...(referredByCode ? { referredByCode } : {}),
+        ...(acquisitionSource ? { acquisitionSource } : {}),
+        ...(acquisitionSourceOther ? { acquisitionSourceOther } : {}),
         ...(notes ? { notes } : {}),
       },
     };
