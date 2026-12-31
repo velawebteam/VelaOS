@@ -8,9 +8,11 @@ import {
   query,
   runTransaction,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
   deleteDoc,
+  deleteField,
   onSnapshot,
   Unsubscribe,
 } from 'firebase/firestore';
@@ -2246,6 +2248,95 @@ export async function sendPartnerNotification(
     return { id, ...data };
   } catch (err) {
     handlePartnersFirestoreError(err, OperationType.CREATE, `partner_notifications/${id}`);
+  }
+}
+
+export async function retryPartnerNotificationEmail(
+  notification: PartnerNotification,
+  recipients: Partner[]
+): Promise<{ emailStatus: PartnerNotification['emailStatus']; emailError?: string }> {
+  const emails = Array.from(
+    new Set(
+      recipients
+        .map((p) => String(p.email || '').trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
+  if (emails.length === 0) {
+    throw new Error('Nenhum destinatário com email válido encontrado para reenviar.');
+  }
+
+  let emailStatus: PartnerNotification['emailStatus'] = 'failed';
+  let emailError: string | undefined;
+
+  try {
+    const idToken = await auth.currentUser?.getIdToken();
+    const resp = await fetch('/api/partners/notifications/send-email', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
+      body: JSON.stringify({
+        recipients: emails,
+        title: notification.title.slice(0, 160),
+        message: notification.message.slice(0, 4000),
+        kind: notification.kind,
+      }),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      emailStatus = 'failed';
+      emailError = String(json?.error || 'Erro ao comunicar com o servidor SMTP.').slice(0, 400);
+    } else {
+      emailStatus = (json?.status as PartnerNotification['emailStatus']) || 'sent';
+      if (json?.error) emailError = String(json.error).slice(0, 400);
+    }
+  } catch (err: any) {
+    emailStatus = 'failed';
+    emailError = String(err?.message || 'Falha de rede ao reenviar emails.').slice(0, 400);
+  }
+
+  try {
+    await updateDoc(doc(db, 'partner_notifications', notification.id), {
+      emailStatus,
+      emailError: emailError ? emailError.slice(0, 400) : deleteField(),
+    });
+    await logAudit({
+      action: 'Reenviar email de notificação',
+      entityType: 'partner_notifications',
+      entityId: notification.id,
+      entityLabel: notification.title,
+      afterSummary: `Destinatários: ${emails.length} · Estado: ${emailStatus}`,
+    });
+    return { emailStatus, emailError };
+  } catch (err) {
+    handlePartnersFirestoreError(
+      err,
+      OperationType.UPDATE,
+      `partner_notifications/${notification.id}`
+    );
+  }
+}
+
+export async function deletePartnerNotification(
+  notification: PartnerNotification
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'partner_notifications', notification.id));
+    await logAudit({
+      action: 'Excluir notificação',
+      entityType: 'partner_notifications',
+      entityId: notification.id,
+      entityLabel: notification.title,
+      beforeSummary: `Estado email: ${notification.emailStatus || '—'} · Destinatários: ${notification.recipientCount}`,
+    });
+  } catch (err) {
+    handlePartnersFirestoreError(
+      err,
+      OperationType.DELETE,
+      `partner_notifications/${notification.id}`
+    );
   }
 }
 

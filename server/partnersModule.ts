@@ -2,6 +2,8 @@ import type { Express, NextFunction, Request, Response } from "express";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import dns from "dns/promises";
+import net from "net";
 import axios from "axios";
 import nodemailer from "nodemailer";
 
@@ -182,6 +184,133 @@ function getSmtpConfig() {
   return { host, port, secure, user, pass, from };
 }
 
+interface SmtpTransportCandidate {
+  host: string;
+  servername: string;
+  port: number;
+  secure: boolean;
+  requireTLS: boolean;
+}
+
+async function resolveSmtpConnectHost(host: string): Promise<string> {
+  if (net.isIP(host)) return host;
+  try {
+    const ipv4List = await Promise.race<string[]>([
+      dns.resolve4(host),
+      new Promise<string[]>((_, reject) =>
+        setTimeout(() => reject(new Error("DNS IPv4 lookup timeout")), 3000)
+      ),
+    ]);
+    if (Array.isArray(ipv4List) && ipv4List.length > 0 && net.isIPv4(ipv4List[0])) {
+      return ipv4List[0];
+    }
+  } catch {
+    // Fall back to original hostname for IPv6-only or custom DNS setups
+  }
+  return host;
+}
+
+function buildSmtpCandidates(
+  smtp: { host: string; port: number; secure: boolean },
+  connectHost: string
+): SmtpTransportCandidate[] {
+  const candidates: SmtpTransportCandidate[] = [];
+  const pushUnique = (port: number, secure: boolean, requireTLS: boolean) => {
+    if (!candidates.some((c) => c.port === port && c.secure === secure)) {
+      candidates.push({
+        host: connectHost,
+        servername: smtp.host,
+        port,
+        secure,
+        requireTLS,
+      });
+    }
+  };
+
+  pushUnique(smtp.port, smtp.secure, !smtp.secure);
+
+  if (smtp.port === 465) {
+    // Guard against mismatched SMTP_SECURE=false on 465, then fall back to STARTTLS 587
+    pushUnique(465, true, false);
+    pushUnique(587, false, true);
+  } else if (smtp.port === 587) {
+    // Guard against mismatched SMTP_SECURE=true on 587, then fall back to implicit TLS 465
+    pushUnique(587, false, true);
+    pushUnique(465, true, false);
+  }
+
+  return candidates;
+}
+
+function isRetriableSmtpError(err: any): boolean {
+  const code = String(err?.code || "").toUpperCase();
+  const responseCode = Number(err?.responseCode || 0);
+  if (
+    code === "EAUTH" ||
+    code === "EENVELOPE" ||
+    responseCode === 535 ||
+    responseCode === 534 ||
+    responseCode === 530
+  ) {
+    return false;
+  }
+  if (
+    [
+      "ETIMEDOUT",
+      "ESOCKET",
+      "ECONNECTION",
+      "ECONNREFUSED",
+      "ECONNRESET",
+      "EHOSTUNREACH",
+      "ENETUNREACH",
+      "EDNS",
+      "EAI_AGAIN",
+      "ETLS",
+    ].includes(code)
+  ) {
+    return true;
+  }
+  const msg = String(err?.message || "");
+  return /timeout|greeting never received|wrong version number|refused|unreachable/i.test(
+    msg
+  );
+}
+
+function createSmtpTransporter(
+  candidate: SmtpTransportCandidate,
+  auth: { user: string; pass: string }
+) {
+  return nodemailer.createTransport({
+    host: candidate.host,
+    port: candidate.port,
+    secure: candidate.secure,
+    requireTLS: candidate.requireTLS,
+    tls: {
+      servername: candidate.servername,
+      rejectUnauthorized: true,
+    },
+    auth,
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 12000,
+    dnsTimeout: 4000,
+  });
+}
+
+function formatSmtpFailureMessage(
+  err: any,
+  smtpHost: string,
+  triedPorts: number[]
+): string {
+  const raw = String(err?.message || "Erro ao enviar lote de emails.").slice(0, 200);
+  const uniquePorts = Array.from(new Set(triedPorts));
+  if (/timeout/i.test(raw) || String(err?.code || "").toUpperCase() === "ETIMEDOUT") {
+    const portsLabel = uniquePorts.length > 0 ? uniquePorts.join("/") : "—";
+    return `Tempo limite ao ligar ao servidor SMTP (${smtpHost}, portas testadas: ${portsLabel}). Verifique SMTP_HOST/SMTP_PORT e se a rede do servidor permite ligações SMTP de saída.`;
+  }
+  return raw;
+}
+
 function escapeHtml(str: string): string {
   return String(str || "")
     .replace(/&/g, "&amp;")
@@ -308,15 +437,8 @@ export function registerPartnersRoutes(app: Express): void {
       });
     }
 
-    const transporter = nodemailer.createTransport({
-      host: smtp.host,
-      port: smtp.port,
-      secure: smtp.secure,
-      auth: { user: smtp.user, pass: smtp.pass },
-      connectionTimeout: 10000,
-      greetingTimeout: 10000,
-      socketTimeout: 15000,
-    });
+    const connectHost = await resolveSmtpConnectHost(smtp.host);
+    const candidates = buildSmtpCandidates(smtp, connectHost);
 
     const kindLabel = customTag || KIND_LABELS[kind] || "Comunicado";
     const safeSubject = `[Vela Partners] ${title}`.slice(0, 180);
@@ -346,24 +468,83 @@ export function registerPartnersRoutes(app: Express): void {
     let sentCount = 0;
     let failedCount = 0;
     let lastError = "";
+    let activeTransporter: ReturnType<typeof createSmtpTransporter> | null = null;
+    const triedPorts: number[] = [];
 
-    for (let i = 0; i < recipients.length; i += batchSize) {
-      const batch = recipients.slice(i, i + batchSize);
+    const closeTransporter = (t: ReturnType<typeof createSmtpTransporter> | null) => {
       try {
-        await transporter.sendMail({
+        t?.close();
+      } catch {
+        // ignore close errors
+      }
+    };
+
+    try {
+      for (let i = 0; i < recipients.length; i += batchSize) {
+        const batch = recipients.slice(i, i + batchSize);
+        const mailPayload = {
           from: smtp.from,
           to: smtp.from,
           bcc: batch,
           subject: safeSubject,
           text: textBody,
           html: htmlBody,
-        });
-        sentCount += batch.length;
-      } catch (err: any) {
-        failedCount += batch.length;
-        lastError = String(err?.message || "Erro ao enviar lote de emails.").slice(0, 200);
-        console.warn("[PARTNERS EMAIL] Batch send failed:", lastError);
+        };
+
+        let batchSent = false;
+        let batchErr: any = null;
+
+        if (activeTransporter) {
+          try {
+            await activeTransporter.sendMail(mailPayload);
+            batchSent = true;
+          } catch (err: any) {
+            batchErr = err;
+            if (!isRetriableSmtpError(err)) {
+              // Do not retry non-connection errors on other ports
+            } else {
+              closeTransporter(activeTransporter);
+              activeTransporter = null;
+            }
+          }
+        }
+
+        if (!batchSent && (!batchErr || isRetriableSmtpError(batchErr))) {
+          for (const candidate of candidates) {
+            const t = createSmtpTransporter(candidate, {
+              user: smtp.user,
+              pass: smtp.pass,
+            });
+            triedPorts.push(candidate.port);
+            try {
+              await t.sendMail(mailPayload);
+              activeTransporter = t;
+              batchSent = true;
+              batchErr = null;
+              break;
+            } catch (err: any) {
+              closeTransporter(t);
+              batchErr = err;
+              if (!isRetriableSmtpError(err)) {
+                break;
+              }
+            }
+          }
+        }
+
+        if (batchSent) {
+          sentCount += batch.length;
+        } else {
+          failedCount += batch.length;
+          lastError = formatSmtpFailureMessage(batchErr, smtp.host, triedPorts);
+          console.warn(
+            `[PARTNERS EMAIL] Batch send failed (${smtp.host}, ports ${Array.from(new Set(triedPorts)).join("/") || smtp.port}):`,
+            String(batchErr?.message || lastError).slice(0, 200)
+          );
+        }
       }
+    } finally {
+      closeTransporter(activeTransporter);
     }
 
     const status =

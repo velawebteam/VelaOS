@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Send, Mail, Bell } from 'lucide-react';
+import { Send, Mail, Bell, RotateCcw, Trash2 } from 'lucide-react';
 import { GlassCard, Badge, Button, Input, Select } from '../UI';
 import {
   NotificationAudience,
@@ -18,7 +18,9 @@ import {
 } from '../../lib/partnersFormat';
 import {
   checkPartnersEmailStatus,
+  deletePartnerNotification,
   extractFriendlyError,
+  retryPartnerNotificationEmail,
   sendPartnerNotification,
 } from '../../lib/partnersService';
 
@@ -48,6 +50,9 @@ export const PartnersNotificationsTab: React.FC<PartnersNotificationsTabProps> =
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [channels, setChannels] = useState<NotificationChannel>('both');
   const [sending, setSending] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -107,6 +112,68 @@ export const PartnersNotificationsTab: React.FC<PartnersNotificationsTabProps> =
       onNotify(extractFriendlyError(err), 'error');
     } finally {
       setSending(false);
+    }
+  };
+
+  const resolveNotificationRecipients = (n: PartnerNotification): Partner[] => {
+    if (n.audienceType === 'all') {
+      return partners.filter((p) => p.status !== 'banned' && Boolean(p.email));
+    }
+    if (n.audienceType === 'founding') {
+      return partners.filter((p) => p.isFounding && p.status !== 'banned' && Boolean(p.email));
+    }
+    if (n.audienceType === 'tier') {
+      return partners.filter((p) => p.tier === n.targetTier && p.status !== 'banned' && Boolean(p.email));
+    }
+    const targetIds = n.targetPartnerIds || [];
+    return partners.filter((p) => targetIds.includes(p.id) && Boolean(p.email));
+  };
+
+  const canRetryNotification = (n: PartnerNotification): boolean => {
+    const usesEmail = n.channels === 'email' || n.channels === 'both';
+    return (
+      usesEmail &&
+      (n.emailStatus === 'failed' ||
+        n.emailStatus === 'partial' ||
+        n.emailStatus === 'not_configured')
+    );
+  };
+
+  const handleRetryEmail = async (n: PartnerNotification) => {
+    const recipients = resolveNotificationRecipients(n);
+    if (recipients.length === 0) {
+      onNotify('Sem destinatários válidos encontrados para reenviar este email.', 'error');
+      return;
+    }
+    setRetryingId(n.id);
+    try {
+      const result = await retryPartnerNotificationEmail(n, recipients);
+      onRefresh();
+      if (result.emailStatus === 'sent') {
+        onNotify(`Email reenviado com sucesso para ${recipients.length} destinatário(s).`);
+      } else if (result.emailStatus === 'not_configured') {
+        onNotify('SMTP não configurado no servidor — configure as variáveis SMTP para reenviar.', 'error');
+      } else {
+        onNotify(`Falha ao reenviar email: ${result.emailError || 'verifique o servidor SMTP.'}`, 'error');
+      }
+    } catch (err) {
+      onNotify(extractFriendlyError(err), 'error');
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
+  const handleDelete = async (n: PartnerNotification) => {
+    setDeletingId(n.id);
+    try {
+      await deletePartnerNotification(n);
+      setConfirmDeleteId(null);
+      onRefresh();
+      onNotify('Notificação excluída.');
+    } catch (err) {
+      onNotify(extractFriendlyError(err), 'error');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -236,29 +303,92 @@ export const PartnersNotificationsTab: React.FC<PartnersNotificationsTabProps> =
           <div className="p-10 text-center text-xs text-zinc-500">Nenhuma comunicação enviada ainda.</div>
         ) : (
           <div className="divide-y divide-white/[0.05] text-xs">
-            {notifications.map((n) => (
-              <div key={n.id} className="px-5 py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-white">{n.title}</span>
-                    <Badge variant="default">{NOTIFICATION_KIND_LABELS[n.kind]}</Badge>
-                    {n.emailStatus === 'sent' && <Badge variant="success">Email enviado</Badge>}
-                    {n.emailStatus === 'not_configured' && <Badge variant="warning">SMTP por configurar</Badge>}
-                    {n.emailStatus === 'failed' && <Badge variant="red">Falha email</Badge>}
+            {notifications.map((n) => {
+              const showRetry = canRetryNotification(n);
+              const isRetrying = retryingId === n.id;
+              const isDeleting = deletingId === n.id;
+              const isConfirmingDelete = confirmDeleteId === n.id;
+
+              return (
+                <div key={n.id} className="px-5 py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-white">{n.title}</span>
+                      <Badge variant="default">{NOTIFICATION_KIND_LABELS[n.kind]}</Badge>
+                      {n.emailStatus === 'sent' && <Badge variant="success">Email enviado</Badge>}
+                      {n.emailStatus === 'partial' && <Badge variant="warning">Envio parcial</Badge>}
+                      {n.emailStatus === 'not_configured' && <Badge variant="warning">SMTP por configurar</Badge>}
+                      {n.emailStatus === 'failed' && <Badge variant="red">Falha email</Badge>}
+                    </div>
+                    <p className="text-zinc-400 whitespace-pre-wrap">{n.message}</p>
+                    {n.emailError && showRetry && (
+                      <p className="text-[11px] text-rose-400/90 break-words">
+                        Motivo: {n.emailError}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-zinc-500">
+                      {NOTIFICATION_AUDIENCE_LABELS[n.audienceType]}
+                      {n.targetTier ? ` (${n.targetTier})` : ''} · {n.recipientCount} destinatários ·{' '}
+                      {NOTIFICATION_CHANNEL_LABELS[n.channels]}
+                    </p>
                   </div>
-                  <p className="text-zinc-400 whitespace-pre-wrap">{n.message}</p>
-                  <p className="text-[11px] text-zinc-500">
-                    {NOTIFICATION_AUDIENCE_LABELS[n.audienceType]}
-                    {n.targetTier ? ` (${n.targetTier})` : ''} · {n.recipientCount} destinatários ·{' '}
-                    {NOTIFICATION_CHANNEL_LABELS[n.channels]}
-                  </p>
+                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                    <div className="text-left sm:text-right text-[11px] text-zinc-500 font-mono tabular-nums">
+                      <p>{formatDateTimePT(n.createdAt)}</p>
+                      <p className="font-sans">{n.sentBy}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {showRetry && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="!px-2.5 !py-1.5 !text-[11px]"
+                          disabled={isRetrying || isDeleting}
+                          onClick={() => handleRetryEmail(n)}
+                        >
+                          <RotateCcw size={12} className={isRetrying ? 'animate-spin' : ''} />
+                          {isRetrying ? 'A reenviar...' : 'Reenviar'}
+                        </Button>
+                      )}
+                      {isConfirmingDelete ? (
+                        <>
+                          <Button
+                            type="button"
+                            variant="danger"
+                            className="!px-2.5 !py-1.5 !text-[11px]"
+                            disabled={isDeleting}
+                            onClick={() => handleDelete(n)}
+                          >
+                            {isDeleting ? 'A excluir...' : 'Confirmar'}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            className="!px-2 !py-1.5 !text-[11px]"
+                            disabled={isDeleting}
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            Cancelar
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="!px-2 !py-1.5 !text-[11px] !text-zinc-400 hover:!text-rose-400"
+                          disabled={isRetrying || isDeleting}
+                          onClick={() => setConfirmDeleteId(n.id)}
+                          title="Excluir notificação"
+                        >
+                          <Trash2 size={13} />
+                          Excluir
+                        </Button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <div className="text-right text-[11px] text-zinc-500 font-mono tabular-nums shrink-0">
-                  <p>{formatDateTimePT(n.createdAt)}</p>
-                  <p className="font-sans">{n.sentBy}</p>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </GlassCard>
