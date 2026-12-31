@@ -30,6 +30,7 @@ const VALID_PARTNER_TABS: PartnerSubTabId[] = [
   'toolkit',
   'notifications',
   'audit',
+  'settings',
 ];
 
 function getStorage() {
@@ -68,6 +69,7 @@ function AppContent() {
 
   const [partnersRefreshKey, setPartnersRefreshKey] = useState(0);
   const [isPartnersRefreshing, setIsPartnersRefreshing] = useState(false);
+  const [pendingPartnersSiteCount, setPendingPartnersSiteCount] = useState(0);
 
   const [prospectsFilter, setProspectsFilter] = useState<'Por Agendar' | 'Reunião Agendada' | 'Pendente' | 'Falhado'>('Por Agendar');
 
@@ -204,6 +206,7 @@ function AppContent() {
       setActivePartnerTab={(tab) => handleSetActivePartnerTab(tab as PartnerSubTabId)}
       onRefreshPartners={() => setPartnersRefreshKey((k) => k + 1)}
       isPartnersRefreshing={isPartnersRefreshing}
+      pendingPartnersSiteCount={pendingPartnersSiteCount}
       onLogout={handleLogout}
     >
       {crmMode === 'partners' ? (
@@ -212,6 +215,7 @@ function AppContent() {
           onSubTabChange={handleSetActivePartnerTab}
           refreshSignal={partnersRefreshKey}
           onRefreshingChange={setIsPartnersRefreshing}
+          onPendingSiteCountChange={setPendingPartnersSiteCount}
         />
       ) : (
         <>

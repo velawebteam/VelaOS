@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { auth } from '../lib/firebase';
 import {
   DEFAULT_PARTNER_CONFIG,
@@ -14,6 +14,7 @@ import {
   PartnerPayout,
   PartnerTierHistory,
   PartnerToolkitItem,
+  WebhookInboxItem,
 } from '../types/partners';
 import {
   extractFriendlyError,
@@ -29,6 +30,7 @@ import {
   subscribePartnerDeals,
   subscribePartnerMeetings,
   subscribePartners,
+  syncWebhookInboxItems,
 } from '../lib/partnersService';
 import { PartnersOverviewTab } from '../components/partners/PartnersOverviewTab';
 import { PartnersDirectoryTab } from '../components/partners/PartnersDirectoryTab';
@@ -41,6 +43,8 @@ import { PartnersMissionsTab } from '../components/partners/PartnersMissionsTab'
 import { PartnersToolkitTab } from '../components/partners/PartnersToolkitTab';
 import { PartnersNotificationsTab } from '../components/partners/PartnersNotificationsTab';
 import { PartnersAuditTab } from '../components/partners/PartnersAuditTab';
+import { SiteIntegrationModal } from '../components/partners/SiteIntegrationModal';
+import { PartnersSettingsTab } from '../components/partners/PartnersSettingsTab';
 
 export type PartnerSubTabId =
   | 'overview'
@@ -53,13 +57,15 @@ export type PartnerSubTabId =
   | 'missions'
   | 'toolkit'
   | 'notifications'
-  | 'audit';
+  | 'audit'
+  | 'settings';
 
 interface VelaPartnersPageProps {
   activeSubTab: PartnerSubTabId;
   onSubTabChange: (tab: PartnerSubTabId) => void;
   refreshSignal?: number;
   onRefreshingChange?: (refreshing: boolean) => void;
+  onPendingSiteCountChange?: (count: number) => void;
 }
 
 export const VelaPartnersPage: React.FC<VelaPartnersPageProps> = ({
@@ -67,6 +73,7 @@ export const VelaPartnersPage: React.FC<VelaPartnersPageProps> = ({
   onSubTabChange,
   refreshSignal = 0,
   onRefreshingChange,
+  onPendingSiteCountChange,
 }) => {
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -87,6 +94,34 @@ export const VelaPartnersPage: React.FC<VelaPartnersPageProps> = ({
   const [auditLogs, setAuditLogs] = useState<PartnerAuditLog[]>([]);
   const [secondaryLoading, setSecondaryLoading] = useState(false);
 
+  const [siteModalOpen, setSiteModalOpen] = useState(false);
+  const [webhookConfigured, setWebhookConfigured] = useState(false);
+  const [webhookItems, setWebhookItems] = useState<WebhookInboxItem[]>([]);
+  const [webhookSyncing, setWebhookSyncing] = useState(false);
+
+  const partnersRef = useRef<Partner[]>([]);
+  const meetingsRef = useRef<PartnerMeeting[]>([]);
+  const configRef = useRef<PartnerConfig>(DEFAULT_PARTNER_CONFIG);
+  const autoSyncedRef = useRef(false);
+  const syncingRef = useRef(false);
+
+  useEffect(() => {
+    partnersRef.current = partners;
+  }, [partners]);
+
+  useEffect(() => {
+    meetingsRef.current = meetings;
+  }, [meetings]);
+
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
+  const pendingSiteCount = useMemo(
+    () => webhookItems.filter((i) => i.status === 'pending' || i.status === 'unmatched').length,
+    [webhookItems]
+  );
+
   const showToast = useCallback((msg: string, type: 'success' | 'error' = 'success') => {
     setToast({ msg, type });
     setTimeout(() => {
@@ -94,9 +129,66 @@ export const VelaPartnersPage: React.FC<VelaPartnersPageProps> = ({
     }, 4500);
   }, []);
 
+  const runSiteSync = useCallback(
+    async (silent = false) => {
+      if (!auth.currentUser || syncingRef.current) return;
+      syncingRef.current = true;
+      setWebhookSyncing(true);
+      try {
+        const res = await syncWebhookInboxItems({
+          partners: partnersRef.current,
+          meetings: meetingsRef.current,
+          config: configRef.current,
+        });
+        setWebhookConfigured(res.configured);
+        setWebhookItems(res.items);
+
+        const parts: string[] = [];
+        if (res.importedPartners > 0) {
+          parts.push(
+            `${res.importedPartners} parceiro${res.importedPartners > 1 ? 's' : ''} importado${res.importedPartners > 1 ? 's' : ''}`
+          );
+        }
+        if (res.importedMeetings > 0) {
+          parts.push(
+            `${res.importedMeetings} reuni${res.importedMeetings > 1 ? 'ões' : 'ão'} importada${res.importedMeetings > 1 ? 's' : ''}`
+          );
+        }
+        if (res.unmatchedMeetings > 0) {
+          parts.push(
+            `${res.unmatchedMeetings} reuni${res.unmatchedMeetings > 1 ? 'ões' : 'ão'} sem correspondência`
+          );
+        }
+
+        if (parts.length > 0) {
+          showToast(
+            `Site agencia-vela.com: ${parts.join(' · ')}.`,
+            res.unmatchedMeetings > 0 && res.importedPartners === 0 && res.importedMeetings === 0
+              ? 'error'
+              : 'success'
+          );
+        } else if (!silent) {
+          showToast('Sincronização concluída. Sem novos eventos pendentes do site.');
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast(extractFriendlyError(err), 'error');
+        }
+      } finally {
+        syncingRef.current = false;
+        setWebhookSyncing(false);
+      }
+    },
+    [showToast]
+  );
+
   useEffect(() => {
-    onRefreshingChange?.(secondaryLoading);
-  }, [secondaryLoading, onRefreshingChange]);
+    onRefreshingChange?.(secondaryLoading || webhookSyncing);
+  }, [secondaryLoading, webhookSyncing, onRefreshingChange]);
+
+  useEffect(() => {
+    onPendingSiteCountChange?.(pendingSiteCount);
+  }, [pendingSiteCount, onPendingSiteCountChange]);
 
   // Load config + real-time core streams
   useEffect(() => {
@@ -208,12 +300,21 @@ export const VelaPartnersPage: React.FC<VelaPartnersPageProps> = ({
     }
   }, [activeSubTab, loadSecondaryForTab]);
 
+  // Auto-sync arriving site events once core snapshots are loaded
+  useEffect(() => {
+    if (!liveLoading && auth.currentUser && !autoSyncedRef.current) {
+      autoSyncedRef.current = true;
+      runSiteSync(true);
+    }
+  }, [liveLoading, runSiteSync]);
+
   // Triggered when user clicks the Atualizar button in the top header
   useEffect(() => {
     if (refreshSignal > 0) {
       loadSecondaryForTab(activeSubTab);
+      runSiteSync(true);
     }
-  }, [refreshSignal, activeSubTab, loadSecondaryForTab]);
+  }, [refreshSignal, activeSubTab, loadSecondaryForTab, runSiteSync]);
 
   return (
     <div className="space-y-5">
@@ -348,6 +449,28 @@ export const VelaPartnersPage: React.FC<VelaPartnersPageProps> = ({
       {activeSubTab === 'audit' && (
         <PartnersAuditTab logs={auditLogs} loading={secondaryLoading} />
       )}
+
+      {activeSubTab === 'settings' && (
+        <PartnersSettingsTab
+          configured={webhookConfigured}
+          pendingCount={pendingSiteCount}
+          syncing={webhookSyncing}
+          onSyncNow={() => runSiteSync(false)}
+          onOpenSiteIntegration={() => setSiteModalOpen(true)}
+        />
+      )}
+
+      <SiteIntegrationModal
+        isOpen={siteModalOpen}
+        onClose={() => setSiteModalOpen(false)}
+        configured={webhookConfigured}
+        items={webhookItems}
+        partners={partners}
+        syncing={webhookSyncing}
+        onSyncNow={() => runSiteSync(false)}
+        onItemsChanged={setWebhookItems}
+        onNotify={showToast}
+      />
     </div>
   );
 };

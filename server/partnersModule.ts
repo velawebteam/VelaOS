@@ -12,6 +12,136 @@ const TEAM_ADMIN_EMAILS = new Set([
 ]);
 
 const SINGLE_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const REFERRAL_CODE_REGEX = /^[A-Za-z0-9_-]{3,40}$/;
+const SAFE_EVENT_ID_REGEX = /^[A-Za-z0-9_.-]{3,120}$/;
+
+const PARTNERS_DATA_DIR = path.resolve(process.cwd(), "data", "partners");
+const WEBHOOK_INBOX_FILE = path.join(PARTNERS_DATA_DIR, "webhook_inbox.json");
+const WEBHOOK_RATE_WINDOW_MS = 10 * 60 * 1000;
+const WEBHOOK_RATE_MAX = 60;
+const webhookRateMap = new Map<string, number[]>();
+
+type WebhookItemStatus = "pending" | "synced" | "unmatched" | "ignored";
+
+interface StoredWebhookItem {
+  id: string;
+  kind: "partner" | "meeting";
+  status: WebhookItemStatus;
+  receivedAt: string;
+  processedAt?: string;
+  linkedEntityId?: string;
+  note?: string;
+  payload: Record<string, string>;
+}
+
+function getWebhookSecret(): string {
+  return String(process.env.PARTNERS_WEBHOOK_SECRET || "").trim();
+}
+
+function safeEqualSecret(provided: string, expected: string): boolean {
+  if (!provided || !expected) return false;
+  const h1 = crypto.createHash("sha256").update(provided).digest();
+  const h2 = crypto.createHash("sha256").update(expected).digest();
+  return crypto.timingSafeEqual(h1, h2);
+}
+
+function checkWebhookRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const list = (webhookRateMap.get(ip) || []).filter(
+    (t) => now - t < WEBHOOK_RATE_WINDOW_MS
+  );
+  if (list.length >= WEBHOOK_RATE_MAX) {
+    webhookRateMap.set(ip, list);
+    return false;
+  }
+  list.push(now);
+  webhookRateMap.set(ip, list);
+  if (webhookRateMap.size > 500) {
+    webhookRateMap.clear();
+  }
+  return true;
+}
+
+function ensurePartnersDataDir(): void {
+  if (!fs.existsSync(PARTNERS_DATA_DIR)) {
+    fs.mkdirSync(PARTNERS_DATA_DIR, { recursive: true });
+  }
+}
+
+function readWebhookInbox(): StoredWebhookItem[] {
+  ensurePartnersDataDir();
+  const resolved = path.resolve(WEBHOOK_INBOX_FILE);
+  if (!resolved.startsWith(PARTNERS_DATA_DIR + path.sep)) return [];
+  try {
+    if (!fs.existsSync(resolved)) return [];
+    const parsed = JSON.parse(fs.readFileSync(resolved, "utf-8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeWebhookInbox(items: StoredWebhookItem[]): void {
+  ensurePartnersDataDir();
+  const resolved = path.resolve(WEBHOOK_INBOX_FILE);
+  if (!resolved.startsWith(PARTNERS_DATA_DIR + path.sep)) {
+    throw new Error("Invalid storage path");
+  }
+  // Retain all pending/unmatched items plus the 200 most recent processed items
+  const active = items.filter(
+    (i) => i.status === "pending" || i.status === "unmatched"
+  );
+  const done = items
+    .filter((i) => i.status === "synced" || i.status === "ignored")
+    .slice(0, 200);
+  fs.writeFileSync(resolved, JSON.stringify([...active, ...done], null, 2), "utf-8");
+}
+
+function sanitizeText(raw: unknown, maxLen: number): string {
+  return String(raw || "")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .trim()
+    .slice(0, maxLen);
+}
+
+function requireWebhookSecret(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  const clientIp =
+    String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() ||
+    req.ip ||
+    "unknown";
+  if (!checkWebhookRateLimit(clientIp)) {
+    res.status(429).json({
+      ok: false,
+      error: "Demasiados pedidos. Tente novamente mais tarde.",
+    });
+    return;
+  }
+
+  const expected = getWebhookSecret();
+  if (!expected) {
+    res.status(503).json({
+      ok: false,
+      error: "PARTNERS_WEBHOOK_SECRET não está configurado no servidor.",
+    });
+    return;
+  }
+
+  const headerSecret = String(req.headers["x-webhook-secret"] || "").trim();
+  const authHeader = String(req.headers.authorization || "");
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  const provided = headerSecret || bearerMatch?.[1]?.trim() || "";
+
+  if (!safeEqualSecret(provided, expected)) {
+    res.status(401).json({ ok: false, error: "Chave de webhook inválida." });
+    return;
+  }
+
+  next();
+}
 
 interface CachedAdminUser {
   uid: string;
@@ -243,5 +373,222 @@ export function registerPartnersRoutes(app: Express): void {
       failedCount,
       ...(lastError ? { error: lastError } : {}),
     });
+  });
+
+  // --- Site Webhook Integration (agencia-vela.com -> CRM Vela Partners) ---
+
+  app.post("/api/partners/webhook/partner", requireWebhookSecret, (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const name = sanitizeText(body.name, 120);
+    const email = sanitizeText(body.email, 160).toLowerCase();
+    const referralCode = sanitizeText(body.referralCode || body.ref, 40);
+    const phone = sanitizeText(body.phone, 40);
+    const company = sanitizeText(body.company, 120);
+    const area = sanitizeText(body.area, 80);
+    const referredByCode = sanitizeText(body.referredByCode, 40);
+    const notes = sanitizeText(body.notes, 1000);
+    const rawEventId = sanitizeText(body.sourceEventId, 120);
+
+    if (!name) {
+      return res.status(400).json({ ok: false, error: "Campo 'name' é obrigatório." });
+    }
+    if (!SINGLE_EMAIL_REGEX.test(email)) {
+      return res.status(400).json({ ok: false, error: "Campo 'email' inválido." });
+    }
+    if (!REFERRAL_CODE_REGEX.test(referralCode)) {
+      return res.status(400).json({
+        ok: false,
+        error: "Campo 'referralCode' inválido (3-40 caracteres: letras, números, _ ou -).",
+      });
+    }
+    if (referredByCode && !REFERRAL_CODE_REGEX.test(referredByCode)) {
+      return res.status(400).json({
+        ok: false,
+        error: "Campo 'referredByCode' inválido.",
+      });
+    }
+
+    const eventId = SAFE_EVENT_ID_REGEX.test(rawEventId)
+      ? rawEventId
+      : `prt_${referralCode.toLowerCase()}`;
+
+    const items = readWebhookInbox();
+    const codeLower = referralCode.toLowerCase();
+    const duplicate = items.find(
+      (item) =>
+        item.kind === "partner" &&
+        (item.id === eventId ||
+          (item.payload.referralCode || "").toLowerCase() === codeLower ||
+          (item.payload.email || "").toLowerCase() === email)
+    );
+
+    if (duplicate) {
+      return res.status(200).json({
+        ok: true,
+        duplicate: true,
+        eventId: duplicate.id,
+        status: duplicate.status,
+      });
+    }
+
+    const entry: StoredWebhookItem = {
+      id: eventId,
+      kind: "partner",
+      status: "pending",
+      receivedAt: new Date().toISOString(),
+      payload: {
+        name,
+        email,
+        referralCode,
+        ...(phone ? { phone } : {}),
+        ...(company ? { company } : {}),
+        ...(area ? { area } : {}),
+        ...(referredByCode ? { referredByCode } : {}),
+        ...(notes ? { notes } : {}),
+      },
+    };
+
+    writeWebhookInbox([entry, ...items]);
+    return res.status(201).json({ ok: true, duplicate: false, eventId: entry.id });
+  });
+
+  app.post("/api/partners/webhook/meeting", requireWebhookSecret, (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const referralCode = sanitizeText(body.referralCode || body.ref, 40);
+    const clientName = sanitizeText(body.clientName || body.name, 160);
+    const clientContact = sanitizeText(
+      body.clientContact || body.clientEmail || body.clientPhone || body.email || body.phone,
+      160
+    );
+    const service = sanitizeText(body.service, 120);
+    const area = sanitizeText(body.area, 80);
+    const channel = sanitizeText(body.channel, 80) || "Link de Parceiro (Site)";
+    const rawScheduledAt = sanitizeText(body.scheduledAt || body.date, 40);
+    const calendarEventId = sanitizeText(body.calendarEventId, 120);
+    const notes = sanitizeText(body.notes || body.description, 800);
+    const rawEventId = sanitizeText(body.sourceEventId, 120);
+
+    if (!REFERRAL_CODE_REGEX.test(referralCode)) {
+      return res.status(400).json({
+        ok: false,
+        error: "Campo 'referralCode' (ref) inválido ou em falta.",
+      });
+    }
+    if (!clientName) {
+      return res.status(400).json({ ok: false, error: "Campo 'clientName' é obrigatório." });
+    }
+
+    let scheduledAt = new Date().toISOString();
+    if (rawScheduledAt) {
+      const parsed = new Date(rawScheduledAt);
+      if (Number.isNaN(parsed.getTime())) {
+        return res.status(400).json({
+          ok: false,
+          error: "Campo 'scheduledAt' inválido (use formato ISO 8601).",
+        });
+      }
+      scheduledAt = parsed.toISOString();
+    }
+
+    const hashFallback = crypto
+      .createHash("sha256")
+      .update(`${referralCode.toLowerCase()}|${clientName.toLowerCase()}|${scheduledAt}`)
+      .digest("hex")
+      .slice(0, 16);
+
+    const eventId = SAFE_EVENT_ID_REGEX.test(rawEventId)
+      ? rawEventId
+      : SAFE_EVENT_ID_REGEX.test(calendarEventId)
+      ? `mtg_${calendarEventId}`
+      : `mtg_${hashFallback}`;
+
+    const items = readWebhookInbox();
+    const duplicate = items.find(
+      (item) =>
+        item.kind === "meeting" &&
+        (item.id === eventId ||
+          (calendarEventId && item.payload.calendarEventId === calendarEventId))
+    );
+
+    if (duplicate) {
+      return res.status(200).json({
+        ok: true,
+        duplicate: true,
+        eventId: duplicate.id,
+        status: duplicate.status,
+      });
+    }
+
+    const entry: StoredWebhookItem = {
+      id: eventId,
+      kind: "meeting",
+      status: "pending",
+      receivedAt: new Date().toISOString(),
+      payload: {
+        referralCode,
+        clientName,
+        channel,
+        scheduledAt,
+        ...(clientContact ? { clientContact } : {}),
+        ...(service ? { service } : {}),
+        ...(area ? { area } : {}),
+        ...(calendarEventId ? { calendarEventId } : {}),
+        ...(notes ? { notes } : {}),
+      },
+    };
+
+    writeWebhookInbox([entry, ...items]);
+    return res.status(201).json({ ok: true, duplicate: false, eventId: entry.id });
+  });
+
+  app.get("/api/partners/webhook/status", requireTeamAdmin, (_req, res) => {
+    const items = readWebhookInbox();
+    return res.json({
+      ok: true,
+      configured: Boolean(getWebhookSecret()),
+      pendingCount: items.filter((i) => i.status === "pending").length,
+      unmatchedCount: items.filter((i) => i.status === "unmatched").length,
+      syncedCount: items.filter((i) => i.status === "synced").length,
+      totalCount: items.length,
+    });
+  });
+
+  app.get("/api/partners/webhook/inbox", requireTeamAdmin, (_req, res) => {
+    const items = readWebhookInbox().sort((a, b) =>
+      b.receivedAt.localeCompare(a.receivedAt)
+    );
+    return res.json({
+      ok: true,
+      configured: Boolean(getWebhookSecret()),
+      items,
+    });
+  });
+
+  app.post("/api/partners/webhook/inbox/ack", requireTeamAdmin, (req, res) => {
+    const id = sanitizeText(req.body?.id, 128);
+    const status = sanitizeText(req.body?.status, 20) as WebhookItemStatus;
+    const linkedEntityId = sanitizeText(req.body?.linkedEntityId, 128);
+    const note = sanitizeText(req.body?.note, 240);
+
+    if (!id || !["synced", "unmatched", "ignored"].includes(status)) {
+      return res.status(400).json({ ok: false, error: "Parâmetros inválidos." });
+    }
+
+    const items = readWebhookInbox();
+    const idx = items.findIndex((i) => i.id === id);
+    if (idx === -1) {
+      return res.status(404).json({ ok: false, error: "Evento não encontrado na fila." });
+    }
+
+    items[idx] = {
+      ...items[idx],
+      status,
+      processedAt: new Date().toISOString(),
+      ...(linkedEntityId ? { linkedEntityId } : {}),
+      ...(note ? { note } : { note: undefined }),
+    };
+
+    writeWebhookInbox(items);
+    return res.json({ ok: true, item: items[idx] });
   });
 }

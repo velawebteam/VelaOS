@@ -74,7 +74,7 @@ export const PartnersReferralsTab: React.FC<PartnersReferralsTabProps> = ({
         {
           ...config,
           referrals: draft,
-          referralBaseUrl: baseUrl.trim() || 'https://partners.vela.pt/r/',
+          referralBaseUrl: baseUrl.trim() || 'https://agencia-vela.com/agendar?ref=',
         },
         'Atualização das condições do programa de convites'
       );
@@ -135,7 +135,7 @@ export const PartnersReferralsTab: React.FC<PartnersReferralsTabProps> = ({
             label="URL base dos links"
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="https://partners.vela.pt/r/"
+            placeholder="https://agencia-vela.com/agendar?ref="
           />
         </div>
 

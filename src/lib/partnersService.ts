@@ -38,6 +38,7 @@ import {
   NotificationAudience,
   NotificationChannel,
   NotificationKind,
+  WebhookInboxItem,
 } from '../types/partners';
 import { round2, slugifyDedupKey, generateReferralCode } from './partnersFormat';
 
@@ -132,6 +133,12 @@ export async function loadPartnerConfig(): Promise<PartnerConfig> {
       ...DEFAULT_PARTNER_CONFIG,
       ...data,
       id: CONFIG_DOC_ID,
+      referralBaseUrl:
+        !data.referralBaseUrl ||
+        data.referralBaseUrl.trim() === 'https://partners.vela.pt/r/' ||
+        data.referralBaseUrl.trim() === 'https://agencia-vella.com/agendar?ref='
+          ? DEFAULT_PARTNER_CONFIG.referralBaseUrl
+          : data.referralBaseUrl,
       founding: { ...DEFAULT_PARTNER_CONFIG.founding, ...(data.founding || {}) },
       firstCommissionBoost: {
         ...DEFAULT_PARTNER_CONFIG.firstCommissionBoost,
@@ -141,15 +148,20 @@ export async function loadPartnerConfig(): Promise<PartnerConfig> {
       tiers:
         Array.isArray(data.tiers) && data.tiers.length > 0
           ? data.tiers.map((t) => {
-              const raw = t as typeof t & { inactivityDays?: number; inactivityMonths?: number };
+              const raw = t as typeof t & {
+                inactivityDays?: number;
+                inactivityMonths?: number;
+                recoveryWindowDays?: number;
+              };
               const isStandard = raw.tier === 'Standard';
               const inactivityMonths = isStandard
                 ? 0
                 : typeof raw.inactivityMonths === 'number' && Number.isFinite(raw.inactivityMonths)
                 ? raw.inactivityMonths
                 : 12;
-              const { inactivityDays: _legacyDays, ...rest } = raw;
+              const { inactivityDays: _legacyDays, recoveryWindowDays: _legacyWin, ...rest } = raw;
               void _legacyDays;
+              void _legacyWin;
               return { ...rest, inactivityMonths };
             })
           : DEFAULT_PARTNER_CONFIG.tiers,
@@ -165,17 +177,23 @@ export async function savePartnerConfig(
 ): Promise<PartnerConfig> {
   const path = `partner_config/${CONFIG_DOC_ID}`;
   const actor = getActor();
-  const normalizedTiers = nextConfig.tiers.map((t) => ({
-    ...t,
-    inactivityMonths: t.tier === 'Standard' ? 0 : Math.max(1, Number(t.inactivityMonths) || 12),
-  }));
+  const normalizedTiers = nextConfig.tiers.map((t) => {
+    const { recoveryWindowDays: _legacyWin, ...rest } = t as typeof t & {
+      recoveryWindowDays?: number;
+    };
+    void _legacyWin;
+    return {
+      ...rest,
+      inactivityMonths: rest.tier === 'Standard' ? 0 : Math.max(1, Number(rest.inactivityMonths) || 12),
+    };
+  });
   const payload = sanitizeFirestoreData({
     id: CONFIG_DOC_ID,
     tiers: normalizedTiers,
     founding: nextConfig.founding,
     firstCommissionBoost: nextConfig.firstCommissionBoost,
     referrals: nextConfig.referrals,
-    referralBaseUrl: (nextConfig.referralBaseUrl || 'https://partners.vela.pt/r/').slice(0, 300),
+    referralBaseUrl: (nextConfig.referralBaseUrl || DEFAULT_PARTNER_CONFIG.referralBaseUrl).slice(0, 300),
     updatedAt: new Date().toISOString(),
     updatedBy: actor.email.slice(0, 120),
   });
@@ -380,7 +398,7 @@ export async function createPartner(
   const actor = getActor();
   const cleanCode =
     input.referralCode && /^[A-Za-z0-9_-]{3,40}$/.test(input.referralCode.trim())
-      ? input.referralCode.trim().toUpperCase()
+      ? input.referralCode.trim()
       : generateReferralCode(input.name);
 
   let boostStatus: Partner['boostStatus'] = 'none';
@@ -589,35 +607,40 @@ export async function changePartnerTierManual(
   partner: Partner,
   newTier: PartnerTier,
   reason: string,
-  startRecovery?: { enabled: boolean; targetVolume: number; windowDays: number }
+  startRecovery?: { enabled: boolean; targetVolume: number }
 ): Promise<void> {
   const now = new Date().toISOString();
   const actor = getActor();
   const histId = makeDocId('trh');
+  const isDemotion = PARTNER_TIERS.indexOf(newTier) < PARTNER_TIERS.indexOf(partner.tier);
 
   const updates: Partial<Partner> = {
     tier: newTier,
     updatedAt: now,
   };
 
-  let changeType: PartnerTierHistory['changeType'] = 'manual';
+  let changeType: PartnerTierHistory['changeType'] = isDemotion ? 'demotion_inactivity' : 'manual';
   if (startRecovery?.enabled) {
-    changeType = 'recovery_started';
+    changeType = isDemotion ? 'demotion_inactivity' : 'recovery_started';
     updates.inRecovery = true;
     updates.recoveryPreviousTier = partner.tier;
     updates.recoveryTargetVolume = Math.max(0, startRecovery.targetVolume);
     updates.recoveryAccumulatedVolume = 0;
-    updates.recoveryDeadlineAt = new Date(
-      Date.now() + Math.max(1, startRecovery.windowDays) * 86400000
-    ).toISOString();
+    if (isDemotion) {
+      updates.progressionVolume = 0;
+    }
   } else if (startRecovery && !startRecovery.enabled && partner.inRecovery) {
     updates.inRecovery = false;
     updates.recoveryTargetVolume = 0;
     updates.recoveryAccumulatedVolume = 0;
+  } else if (isDemotion) {
+    updates.recoveryAccumulatedVolume = 0;
+    updates.progressionVolume = 0;
   }
 
-  const merged = sanitizeFirestoreData({ ...partner, ...updates });
-  delete (merged as Record<string, unknown>).id;
+  const merged = sanitizeFirestoreData({ ...partner, ...updates }) as Record<string, unknown>;
+  delete merged.id;
+  delete merged.recoveryDeadlineAt;
 
   const batch = writeBatch(db);
   batch.set(doc(db, 'partners', partner.id), merged);
@@ -832,11 +855,14 @@ export async function createPartnerMeeting(
     channel?: string;
     scheduledAt: string;
     notes?: string;
+    customId?: string;
   },
   partner: Partner
 ): Promise<{ meeting: PartnerMeeting; missionReward: number }> {
   const now = new Date().toISOString();
-  const id = makeDocId('mtg');
+  const safeCustomId =
+    input.customId && /^[A-Za-z0-9_-]{3,120}$/.test(input.customId) ? input.customId : '';
+  const id = safeCustomId || makeDocId('mtg');
   const data: Omit<PartnerMeeting, 'id'> = {
     partnerId: input.partnerId,
     partnerName: input.partnerName.slice(0, 120),
@@ -1843,3 +1869,266 @@ export async function sendPartnerNotification(
     handlePartnersFirestoreError(err, OperationType.CREATE, `partner_notifications/${id}`);
   }
 }
+
+// --- Site Webhook Inbox Sync (agencia-vela.com -> Firestore via Verified Admin) ---
+
+export async function fetchWebhookInbox(): Promise<{
+  configured: boolean;
+  items: WebhookInboxItem[];
+}> {
+  if (!auth.currentUser) {
+    return { configured: false, items: [] };
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const resp = await fetch('/api/partners/webhook/inbox', {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(json?.error || 'Não foi possível carregar a fila do site.');
+  }
+  return {
+    configured: Boolean(json.configured),
+    items: Array.isArray(json.items) ? (json.items as WebhookInboxItem[]) : [],
+  };
+}
+
+export async function ackWebhookInboxItem(
+  id: string,
+  status: 'synced' | 'unmatched' | 'ignored',
+  linkedEntityId?: string,
+  note?: string
+): Promise<WebhookInboxItem | null> {
+  if (!auth.currentUser) return null;
+  const idToken = await auth.currentUser.getIdToken();
+  const resp = await fetch('/api/partners/webhook/inbox/ack', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ id, status, linkedEntityId, note }),
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(json?.error || 'Erro ao atualizar estado do evento do site.');
+  }
+  return (json.item as WebhookInboxItem) || null;
+}
+
+export interface WebhookSyncSummary {
+  configured: boolean;
+  importedPartners: number;
+  importedMeetings: number;
+  unmatchedMeetings: number;
+  skippedDuplicates: number;
+  items: WebhookInboxItem[];
+}
+
+export async function syncWebhookInboxItems(params: {
+  partners: Partner[];
+  meetings: PartnerMeeting[];
+  config: PartnerConfig;
+}): Promise<WebhookSyncSummary> {
+  const { configured, items } = await fetchWebhookInbox();
+  const workingPartners = [...params.partners];
+  const workingMeetings = [...params.meetings];
+  const nextItems = [...items];
+
+  let importedPartners = 0;
+  let importedMeetings = 0;
+  let unmatchedMeetings = 0;
+  let skippedDuplicates = 0;
+
+  const updateLocalItem = (updated: WebhookInboxItem | null) => {
+    if (!updated) return;
+    const idx = nextItems.findIndex((i) => i.id === updated.id);
+    if (idx !== -1) nextItems[idx] = updated;
+  };
+
+  // 1) Process pending partners first so meetings from the same batch match right away
+  const pendingPartners = items.filter((i) => i.kind === 'partner' && i.status === 'pending');
+  for (const item of pendingPartners) {
+    const p = item.payload;
+    const code = (p.referralCode || '').trim();
+    const codeLower = code.toLowerCase();
+    const emailLower = (p.email || '').trim().toLowerCase();
+
+    const existing = workingPartners.find(
+      (x) =>
+        x.referralCode.toLowerCase() === codeLower ||
+        x.email.toLowerCase() === emailLower
+    );
+
+    if (existing) {
+      skippedDuplicates += 1;
+      const acked = await ackWebhookInboxItem(
+        item.id,
+        'synced',
+        existing.id,
+        'Parceiro já existente no CRM (duplicado evitado)'
+      );
+      updateLocalItem(acked);
+      continue;
+    }
+
+    const inviter = p.referredByCode
+      ? workingPartners.find(
+          (x) => x.referralCode.toLowerCase() === p.referredByCode.trim().toLowerCase()
+        )
+      : undefined;
+
+    const created = await createPartner(
+      {
+        name: p.name || 'Parceiro do Site',
+        email: emailLower,
+        phone: p.phone,
+        company: p.company,
+        area: p.area,
+        notes: p.notes
+          ? `[Origem: agencia-vela.com] ${p.notes}`
+          : '[Origem: agencia-vela.com]',
+        tier: 'Standard',
+        isFounding: false,
+        referredByPartnerId: inviter?.id,
+        referralCode: code,
+      },
+      params.config,
+      workingPartners.filter((x) => x.isFounding).length
+    );
+
+    workingPartners.push(created);
+    importedPartners += 1;
+    const acked = await ackWebhookInboxItem(item.id, 'synced', created.id);
+    updateLocalItem(acked);
+  }
+
+  // 2) Process pending & unmatched meetings (retry unmatched automatically in case partner arrived)
+  const candidateMeetings = items.filter(
+    (i) => i.kind === 'meeting' && (i.status === 'pending' || i.status === 'unmatched')
+  );
+
+  for (const item of candidateMeetings) {
+    const m = item.payload;
+    const refLower = (m.referralCode || '').trim().toLowerCase();
+    const matchedPartner = workingPartners.find(
+      (x) => x.referralCode.toLowerCase() === refLower
+    );
+
+    if (!matchedPartner) {
+      if (item.status !== 'unmatched') {
+        const acked = await ackWebhookInboxItem(
+          item.id,
+          'unmatched',
+          undefined,
+          `Código "${m.referralCode}" sem parceiro correspondente no CRM`
+        );
+        updateLocalItem(acked);
+      }
+      unmatchedMeetings += 1;
+      continue;
+    }
+
+    const deterministicId = `mtg_ext_${item.id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 100)}`;
+    const alreadyExists = workingMeetings.some(
+      (x) =>
+        x.id === deterministicId ||
+        (m.calendarEventId && (x.notes || '').includes(m.calendarEventId))
+    );
+
+    if (!alreadyExists) {
+      const existingSnap = await getDoc(doc(db, 'partner_meetings', deterministicId));
+      if (existingSnap.exists()) {
+        skippedDuplicates += 1;
+        const acked = await ackWebhookInboxItem(
+          item.id,
+          'synced',
+          deterministicId,
+          'Reunião já existente no CRM (duplicado evitado)'
+        );
+        updateLocalItem(acked);
+        continue;
+      }
+    } else {
+      skippedDuplicates += 1;
+      const acked = await ackWebhookInboxItem(
+        item.id,
+        'synced',
+        deterministicId,
+        'Reunião já existente no CRM (duplicado evitado)'
+      );
+      updateLocalItem(acked);
+      continue;
+    }
+
+    const noteParts: string[] = [`[Origem: agencia-vela.com · ref=${m.referralCode}]`];
+    if (m.calendarEventId) noteParts.push(`[ID Calendário: ${m.calendarEventId}]`);
+    if (m.notes) noteParts.push(m.notes);
+
+    const { meeting } = await createPartnerMeeting(
+      {
+        customId: deterministicId,
+        partnerId: matchedPartner.id,
+        partnerName: matchedPartner.name,
+        clientName: m.clientName || 'Cliente agendado',
+        clientContact: m.clientContact,
+        service: m.service,
+        area: m.area,
+        channel: m.channel || 'Link de Parceiro (Site)',
+        scheduledAt: m.scheduledAt || item.receivedAt,
+        notes: noteParts.join('\n'),
+      },
+      matchedPartner
+    );
+
+    workingMeetings.push(meeting);
+    importedMeetings += 1;
+    const acked = await ackWebhookInboxItem(item.id, 'synced', meeting.id);
+    updateLocalItem(acked);
+  }
+
+  return {
+    configured,
+    importedPartners,
+    importedMeetings,
+    unmatchedMeetings,
+    skippedDuplicates,
+    items: nextItems,
+  };
+}
+
+export async function linkUnmatchedMeetingToPartner(
+  item: WebhookInboxItem,
+  partner: Partner
+): Promise<PartnerMeeting> {
+  const m = item.payload;
+  const deterministicId = `mtg_ext_${item.id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 100)}`;
+  const noteParts: string[] = [`[Origem: agencia-vela.com · ref=${m.referralCode || 'manual'}]`];
+  if (m.calendarEventId) noteParts.push(`[ID Calendário: ${m.calendarEventId}]`);
+  if (m.notes) noteParts.push(m.notes);
+
+  const { meeting } = await createPartnerMeeting(
+    {
+      customId: deterministicId,
+      partnerId: partner.id,
+      partnerName: partner.name,
+      clientName: m.clientName || 'Cliente agendado',
+      clientContact: m.clientContact,
+      service: m.service,
+      area: m.area,
+      channel: m.channel || 'Link de Parceiro (Site)',
+      scheduledAt: m.scheduledAt || item.receivedAt,
+      notes: noteParts.join('\n'),
+    },
+    partner
+  );
+
+  await ackWebhookInboxItem(
+    item.id,
+    'synced',
+    meeting.id,
+    `Associada manualmente a ${partner.name}`
+  );
+  return meeting;
+}
+

@@ -49,7 +49,6 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
   const [manualReason, setManualReason] = useState('');
   const [manualRecovery, setManualRecovery] = useState(false);
   const [manualRecoveryTarget, setManualRecoveryTarget] = useState('1000');
-  const [manualRecoveryDays, setManualRecoveryDays] = useState('60');
   const [savingManual, setSavingManual] = useState(false);
 
   const updateRule = (idx: number, patch: Partial<TierRule>) => {
@@ -84,7 +83,6 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
         {
           enabled: manualRecovery,
           targetVolume: Number(manualRecoveryTarget) || 0,
-          windowDays: Number(manualRecoveryDays) || 60,
         }
       );
       setManualModalPartner(null);
@@ -129,7 +127,7 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[780px]">
+          <table className="w-full text-left border-collapse min-w-[680px]">
             <thead>
               <tr className="border-b border-white/[0.07] text-[10px] font-black uppercase tracking-wider text-zinc-500">
                 <th className="py-2.5 pr-3">Nível</th>
@@ -137,8 +135,7 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
                 <th className="py-2.5 px-2">Limite / negócio (€)</th>
                 <th className="py-2.5 px-2">Progressão mín. (€)</th>
                 <th className="py-2.5 px-2">Inatividade (meses)</th>
-                <th className="py-2.5 px-2">Meta recuperação (€)</th>
-                <th className="py-2.5 pl-2">Janela recup. (dias)</th>
+                <th className="py-2.5 pl-2">Meta recuperação (€)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.05] text-xs">
@@ -193,7 +190,7 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
                       />
                     )}
                   </td>
-                  <td className="py-2.5 px-2">
+                  <td className="py-2.5 pl-2">
                     <input
                       type="number"
                       min="0"
@@ -202,22 +199,13 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
                       className="w-24 bg-white/[0.04] border border-white/10 rounded-lg px-2.5 py-1.5 font-mono tabular-nums text-white"
                     />
                   </td>
-                  <td className="py-2.5 pl-2">
-                    <input
-                      type="number"
-                      min="0"
-                      value={t.recoveryWindowDays}
-                      onChange={(e) => updateRule(idx, { recoveryWindowDays: Number(e.target.value) })}
-                      className="w-20 bg-white/[0.04] border border-white/10 rounded-lg px-2.5 py-1.5 font-mono tabular-nums text-white"
-                    />
-                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
         <p className="text-[11px] text-zinc-500">
-          Limite / negócio = 0 significa sem teto máximo de comissão por negócio. A inatividade é medida em meses e não se aplica ao nível Standard (nível base).
+          Limite / negócio = 0 significa sem teto máximo de comissão por negócio. A inatividade é medida em meses e não se aplica ao nível Standard (nível base). O tempo de recuperação é indefinido enquanto o parceiro não atingir o limite de inatividade; ao atingir a inatividade, desce de nível e os valores voltam a zero.
         </p>
       </GlassCard>
 
@@ -242,9 +230,15 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
                 </div>
                 <div className="flex items-center gap-2">
                   {partner.inRecovery ? (
-                    <Badge variant="warning">
-                      Recup. {formatEUR(partner.recoveryAccumulatedVolume)} / {formatEUR(partner.recoveryTargetVolume)}
-                    </Badge>
+                    overdue ? (
+                      <Badge variant="red">
+                        Elegível descida (reset recup.)
+                      </Badge>
+                    ) : (
+                      <Badge variant="warning">
+                        Recup. {formatEUR(partner.recoveryAccumulatedVolume)} / {formatEUR(partner.recoveryTargetVolume)}
+                      </Badge>
+                    )
                   ) : (
                     <Badge variant={overdue ? 'red' : 'warning'}>
                       {overdue ? 'Elegível descida' : 'Risco inatividade'}
@@ -327,7 +321,6 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
                             setManualReason('');
                             setManualRecovery(p.inRecovery);
                             setManualRecoveryTarget(String(p.recoveryTargetVolume || rule?.recoveryTargetVolume || 1000));
-                            setManualRecoveryDays(String(rule?.recoveryWindowDays || 60));
                           }}
                         >
                           <Edit3 size={12} />
@@ -399,7 +392,7 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
           </label>
 
           {manualRecovery && (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
               <Input
                 label="Meta recuperação (€)"
                 type="number"
@@ -407,13 +400,9 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
                 value={manualRecoveryTarget}
                 onChange={(e) => setManualRecoveryTarget(e.target.value)}
               />
-              <Input
-                label="Janela (dias)"
-                type="number"
-                min="1"
-                value={manualRecoveryDays}
-                onChange={(e) => setManualRecoveryDays(e.target.value)}
-              />
+              <p className="text-[11px] text-zinc-500">
+                Prazo indefinido enquanto o parceiro não atingir o limite de inatividade do nível.
+              </p>
             </div>
           )}
 

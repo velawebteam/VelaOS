@@ -572,7 +572,7 @@ export const PartnersDirectoryTab: React.FC<PartnersDirectoryTabProps> = ({
                     <span className="font-mono tabular-nums">
                       {formatEUR(selectedPartner.recoveryAccumulatedVolume)} / {formatEUR(selectedPartner.recoveryTargetVolume)}
                     </span>{' '}
-                    até {formatDatePT(selectedPartner.recoveryDeadlineAt)}. Este valor não soma simultaneamente para o nível seguinte.
+                    · sem prazo fixo enquanto não atingir o limite de inatividade do nível. Este valor não soma simultaneamente para o nível seguinte.
                   </div>
                 )}
 

@@ -54,8 +54,7 @@ export interface TierRule {
   commissionCapPerDeal: number; // 0 = sem limite
   minProgressionVolume: number; // € acumulados para subir para este nível
   inactivityMonths: number; // meses sem negócio fechado antes de descida (Standard = 0, nunca desce)
-  recoveryTargetVolume: number; // € necessários (acumuláveis por vários negócios) para recuperar o nível
-  recoveryWindowDays: number; // janela em dias para recuperar
+  recoveryTargetVolume: number; // € necessários (acumuláveis por vários negócios, sem prazo fixo enquanto ativo) para recuperar o nível
 }
 
 export interface FoundingConfig {
@@ -127,7 +126,6 @@ export interface Partner {
   recoveryTargetVolume: number;
   recoveryAccumulatedVolume: number;
   recoveryPreviousTier?: PartnerTier;
-  recoveryDeadlineAt?: string;
   availableBalance: number;
   totalCommissionsGenerated: number;
   totalCommissionsPaid: number;
@@ -308,9 +306,28 @@ export interface PartnerAuditLog {
   createdAt: string;
 }
 
+export interface WebhookInboxItem {
+  id: string;
+  kind: 'partner' | 'meeting';
+  status: 'pending' | 'synced' | 'unmatched' | 'ignored';
+  receivedAt: string;
+  processedAt?: string;
+  linkedEntityId?: string;
+  note?: string;
+  payload: Record<string, string>;
+}
+
+export interface WebhookStatusSummary {
+  configured: boolean;
+  pendingCount: number;
+  unmatchedCount: number;
+  syncedCount: number;
+  totalCount: number;
+}
+
 export const DEFAULT_PARTNER_CONFIG: PartnerConfig = {
   id: 'default',
-  referralBaseUrl: 'https://partners.vela.pt/r/',
+  referralBaseUrl: 'https://agencia-vela.com/agendar?ref=',
   tiers: [
     {
       tier: 'Standard',
@@ -319,7 +336,6 @@ export const DEFAULT_PARTNER_CONFIG: PartnerConfig = {
       minProgressionVolume: 0,
       inactivityMonths: 0,
       recoveryTargetVolume: 0,
-      recoveryWindowDays: 0,
     },
     {
       tier: 'Bronze',
@@ -328,7 +344,6 @@ export const DEFAULT_PARTNER_CONFIG: PartnerConfig = {
       minProgressionVolume: 2000,
       inactivityMonths: 12,
       recoveryTargetVolume: 1000,
-      recoveryWindowDays: 60,
     },
     {
       tier: 'Silver',
@@ -337,7 +352,6 @@ export const DEFAULT_PARTNER_CONFIG: PartnerConfig = {
       minProgressionVolume: 5000,
       inactivityMonths: 12,
       recoveryTargetVolume: 2500,
-      recoveryWindowDays: 60,
     },
     {
       tier: 'Gold',
@@ -346,7 +360,6 @@ export const DEFAULT_PARTNER_CONFIG: PartnerConfig = {
       minProgressionVolume: 12000,
       inactivityMonths: 12,
       recoveryTargetVolume: 5000,
-      recoveryWindowDays: 60,
     },
     {
       tier: 'Elite',
@@ -355,7 +368,6 @@ export const DEFAULT_PARTNER_CONFIG: PartnerConfig = {
       minProgressionVolume: 25000,
       inactivityMonths: 12,
       recoveryTargetVolume: 10000,
-      recoveryWindowDays: 60,
     },
   ],
   founding: {
@@ -367,7 +379,7 @@ export const DEFAULT_PARTNER_CONFIG: PartnerConfig = {
       'Estatuto vitalício de fundador (50 vagas), boost exclusivo na primeira comissão, acesso antecipado a missões e suporte prioritário.',
   },
   firstCommissionBoost: {
-    enabled: true,
+    enabled: false,
     percentBonus: 3,
     fixedBonus: 0,
     validityDays: 60,

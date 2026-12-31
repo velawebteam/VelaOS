@@ -56,6 +56,7 @@ const partnerNavItems = [
   { id: 'toolkit', label: 'Toolkit', icon: FolderOpen },
   { id: 'notifications', label: 'Notificações', icon: Bell },
   { id: 'audit', label: 'Auditoria', icon: ShieldCheck },
+  { id: 'settings', label: 'Definições', icon: Settings },
 ];
 
 const TAB_META: Record<string, { title: string; subtitle: string }> = {
@@ -83,6 +84,7 @@ const PARTNER_TAB_META: Record<string, { title: string; subtitle: string }> = {
   toolkit: { title: 'Partner Toolkit', subtitle: 'Vela Partners · Apresentações, materiais, modelos WhatsApp e links' },
   notifications: { title: 'Notificações & Comunicação', subtitle: 'Vela Partners · Envio na app e email SMTP segmentado' },
   audit: { title: 'Histórico Administrativo', subtitle: 'Vela Partners · Registo imutável de alterações manuais da equipa' },
+  settings: { title: 'Definições', subtitle: 'Vela Partners · Ligações externas e configurações do programa' },
 };
 
 export const Layout: React.FC<{ 
@@ -95,6 +97,7 @@ export const Layout: React.FC<{
   setActivePartnerTab: (tab: string) => void;
   onRefreshPartners?: () => void;
   isPartnersRefreshing?: boolean;
+  pendingPartnersSiteCount?: number;
   onLogout?: () => void;
 }> = ({
   children,
@@ -106,6 +109,7 @@ export const Layout: React.FC<{
   setActivePartnerTab,
   onRefreshPartners,
   isPartnersRefreshing = false,
+  pendingPartnersSiteCount = 0,
   onLogout,
 }) => {
   const { isClientsLoaded, leads, accessToken, hasWorkspaceUser, login } = useWorkspace();
@@ -187,6 +191,7 @@ export const Layout: React.FC<{
           >
             {currentNavItems.map((item) => {
               const isLeads = !isPartnersMode && item.id === 'leads';
+              const isPartnerSettings = isPartnersMode && item.id === 'settings';
               const isActive = currentSelectedId === item.id;
               return (
                 <button
@@ -245,6 +250,15 @@ export const Layout: React.FC<{
                         </span>
                       )}
                     </div>
+                  )}
+
+                  {isPartnerSettings && pendingPartnersSiteCount > 0 && (
+                    <span
+                      className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-400 border border-amber-500/25 font-mono tabular-nums shrink-0"
+                      title="Eventos do site por tratar"
+                    >
+                      {pendingPartnersSiteCount}
+                    </span>
                   )}
                 </button>
               );
