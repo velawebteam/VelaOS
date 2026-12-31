@@ -18,6 +18,7 @@ import {
   createManualCommissionAdjustment,
   extractFriendlyError,
   recordPartnerPayout,
+  summarizeEmailFeedback,
   updateCommissionStatus,
 } from '../../lib/partnersService';
 
@@ -113,14 +114,15 @@ export const PartnersCommissionsTab: React.FC<PartnersCommissionsTabProps> = ({
     }
     setSaving(true);
     try {
-      await createManualCommissionAdjustment(
+      const emailStatus = await createManualCommissionAdjustment(
         partner,
         val,
         adjDesc.trim() || 'Ajuste manual de saldo',
         adjReason.trim()
       );
       setShowAdjustModal(false);
-      onNotify('Ajuste manual registado e auditado.');
+      const mailNote = summarizeEmailFeedback(emailStatus);
+      onNotify(`Ajuste manual registado e auditado.${mailNote ? ` ${mailNote}` : ''}`);
     } catch (err) {
       onNotify(extractFriendlyError(err), 'error');
     } finally {

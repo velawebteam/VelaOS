@@ -20,6 +20,7 @@ import {
   changePartnerTierManual,
   extractFriendlyError,
   savePartnerConfig,
+  summarizeEmailFeedback,
 } from '../../lib/partnersService';
 
 interface PartnersTiersTabProps {
@@ -76,17 +77,21 @@ export const PartnersTiersTab: React.FC<PartnersTiersTabProps> = ({
     if (!manualModalPartner) return;
     setSavingManual(true);
     try {
-      await changePartnerTierManual(
+      const emailStatus = await changePartnerTierManual(
         manualModalPartner,
         manualTier,
         manualReason.trim() || 'Ajuste manual de nível',
         {
           enabled: manualRecovery,
           targetVolume: Number(manualRecoveryTarget) || 0,
-        }
+        },
+        config
       );
       setManualModalPartner(null);
-      onNotify(`Nível de ${manualModalPartner.name} atualizado para ${manualTier}.`);
+      const mailNote = summarizeEmailFeedback(emailStatus);
+      onNotify(
+        `Nível de ${manualModalPartner.name} atualizado para ${manualTier}.${mailNote ? ` ${mailNote}` : ''}`
+      );
     } catch (err) {
       onNotify(extractFriendlyError(err), 'error');
     } finally {

@@ -31,6 +31,7 @@ import {
   createPartnerMeeting,
   extractFriendlyError,
   reassignDealPartner,
+  summarizeEmailFeedback,
   updatePartnerMeeting,
 } from '../../lib/partnersService';
 
@@ -234,6 +235,8 @@ export const PartnersDealsTab: React.FC<PartnersDealsTabProps> = ({
         if (result.missionReward > 0) parts.push(`Missões: ${formatEUR(result.missionReward)}`);
         if (result.appliedToRecovery) parts.push('Valor aplicado exclusivamente à recuperação de nível');
         if (result.upgradedToTier) parts.push(`Subida automática para ${result.upgradedToTier}`);
+        const mailNote = summarizeEmailFeedback(result.emailStatus);
+        if (mailNote) parts.push(mailNote);
         onNotify(`Negócio fechado e processado! ${parts.join(' · ')}`);
       } else {
         onNotify('Negócio guardado com sucesso.');
@@ -247,8 +250,11 @@ export const PartnersDealsTab: React.FC<PartnersDealsTabProps> = ({
 
   const handleMeetingStatus = async (m: PartnerMeeting, next: MeetingStatus) => {
     try {
-      await updatePartnerMeeting(m, { status: next });
-      onNotify(`Reunião atualizada para ${MEETING_STATUS_META[next].label}.`);
+      const emailStatus = await updatePartnerMeeting(m, { status: next });
+      const mailNote = summarizeEmailFeedback(emailStatus);
+      onNotify(
+        `Reunião atualizada para ${MEETING_STATUS_META[next].label}.${mailNote ? ` ${mailNote}` : ''}`
+      );
     } catch (err) {
       onNotify(extractFriendlyError(err), 'error');
     }

@@ -288,6 +288,7 @@ export function registerPartnersRoutes(app: Express): void {
     const title = String(req.body?.title || "").replace(/[\r\n]/g, " ").trim().slice(0, 160);
     const message = String(req.body?.message || "").trim().slice(0, 4000);
     const kind = String(req.body?.kind || "announcement").trim();
+    const customTag = String(req.body?.tag || "").replace(/[\r\n]/g, " ").trim().slice(0, 40);
 
     if (!title || !message) {
       return res.status(400).json({ ok: false, error: "Título e mensagem são obrigatórios." });
@@ -317,7 +318,7 @@ export function registerPartnersRoutes(app: Express): void {
       socketTimeout: 15000,
     });
 
-    const kindLabel = KIND_LABELS[kind] || "Comunicado";
+    const kindLabel = customTag || KIND_LABELS[kind] || "Comunicado";
     const safeSubject = `[Vela Partners] ${title}`.slice(0, 180);
 
     const htmlBody = `<!DOCTYPE html>
@@ -329,14 +330,16 @@ export function registerPartnersRoutes(app: Express): void {
       <h1 style="margin:0;font-size:20px;font-weight:700;line-height:1.3;">${escapeHtml(title)}</h1>
     </div>
     <div style="padding:28px;font-size:14px;line-height:1.65;color:#27272a;white-space:pre-wrap;">${escapeHtml(message)}</div>
-    <div style="padding:16px 28px;background:#f4f4f5;font-size:12px;color:#71717a;">
-      Esta comunicação foi enviada pela equipa Vela Partners através do Vela OS.
+    <div style="padding:18px 28px;background:#f4f4f5;border-top:1px solid #e4e4e7;font-size:12px;line-height:1.6;color:#52525b;">
+      <strong style="color:#18181b;">Precisa de falar connosco ou levantar o seu saldo?</strong><br/>
+      Email: <a href="mailto:contacto@agencia-vela.com" style="color:#FF221C;text-decoration:none;font-weight:600;">contacto@agencia-vela.com</a><br/>
+      WhatsApp: <a href="https://wa.me/351968334043" style="color:#FF221C;text-decoration:none;font-weight:600;">968 334 043</a>
     </div>
   </div>
 </body>
 </html>`;
 
-    const textBody = `Vela Partners — ${kindLabel}\n\n${title}\n\n${message}\n\n---\nEquipa Vela Partners`;
+    const textBody = `Vela Partners — ${kindLabel}\n\n${title}\n\n${message}\n\n---\nPrecisa de falar connosco ou levantar o seu saldo?\nEmail: contacto@agencia-vela.com\nWhatsApp: 968 334 043\nEquipa Vela Partners`;
 
     // Send in BCC batches of 25 so partner email addresses stay private from each other
     const batchSize = 25;

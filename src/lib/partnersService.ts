@@ -45,9 +45,145 @@ import {
   slugifyDedupKey,
   generateReferralCode,
   normalizeAcquisitionSource,
+  formatEUR,
+  formatDateTimePT,
 } from './partnersFormat';
 
 const CONFIG_DOC_ID = 'default';
+const VELA_CONTACT_EMAIL = 'contacto@agencia-vela.com';
+const VELA_CONTACT_WHATSAPP = '968 334 043';
+
+export type LifecycleEmailStatus = 'skipped' | 'sent' | 'partial' | 'not_configured' | 'failed';
+
+export function summarizeEmailFeedback(status?: LifecycleEmailStatus): string {
+  if (status === 'sent') return 'Email enviado ao parceiro.';
+  if (status === 'not_configured') return 'SMTP não configurado — email não enviado.';
+  if (status === 'failed' || status === 'partial') return 'Não foi possível enviar o email (ver Notificações).';
+  return '';
+}
+
+async function sendPartnerLifecycleEmail(params: {
+  partnerId: string;
+  partnerName: string;
+  partnerEmail: string;
+  title: string;
+  message: string;
+  tag: string;
+}): Promise<{ status: LifecycleEmailStatus; error?: string }> {
+  const cleanEmail = String(params.partnerEmail || '').trim().toLowerCase();
+  if (!cleanEmail || !auth.currentUser) {
+    return { status: 'skipped' };
+  }
+
+  let emailStatus: LifecycleEmailStatus = 'skipped';
+  let emailError: string | undefined;
+
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/partners/notifications/send-email', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        recipients: [cleanEmail],
+        title: params.title.slice(0, 160),
+        message: params.message.slice(0, 4000),
+        kind: 'direct',
+        tag: params.tag.slice(0, 40),
+      }),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      emailStatus = 'failed';
+      emailError = String(json?.error || 'Erro ao comunicar com o servidor SMTP.').slice(0, 400);
+    } else {
+      emailStatus = (json?.status as LifecycleEmailStatus) || 'sent';
+      if (json?.error) emailError = String(json.error).slice(0, 400);
+    }
+  } catch (err: any) {
+    emailStatus = 'failed';
+    emailError = String(err?.message || 'Falha de rede ao enviar email.').slice(0, 400);
+  }
+
+  // Record in partner_notifications for full visibility (non-blocking)
+  try {
+    const ntfId = makeDocId('ntf');
+    const actor = getActor();
+    await setDoc(
+      doc(db, 'partner_notifications', ntfId),
+      sanitizeFirestoreData({
+        title: params.title.trim().slice(0, 160),
+        message: params.message.trim().slice(0, 4000),
+        kind: 'direct' as NotificationKind,
+        audienceType: 'individual' as NotificationAudience,
+        targetPartnerIds: [params.partnerId],
+        recipientCount: 1,
+        channels: 'email' as NotificationChannel,
+        emailStatus,
+        emailError,
+        sentBy: actor.email.slice(0, 160),
+        createdAt: new Date().toISOString(),
+      })
+    );
+  } catch {
+    // Keep lifecycle flow resilient even if notification log fails
+  }
+
+  return { status: emailStatus, error: emailError };
+}
+
+function getTierBenefitsText(tier: PartnerTier, config: PartnerConfig): { rate: string; cap: string } {
+  const rule = config.tiers.find((t) => t.tier === tier);
+  const rate = `${rule?.commissionPercent ?? 0}%`;
+  const cap =
+    rule && rule.commissionCapPerDeal > 0
+      ? formatEUR(rule.commissionCapPerDeal)
+      : 'Sem limite máximo por negócio';
+  return { rate, cap };
+}
+
+async function sendTierUpdateLifecycleEmail(params: {
+  partnerId: string;
+  partnerName: string;
+  partnerEmail: string;
+  previousTier: PartnerTier;
+  newTier: PartnerTier;
+  config: PartnerConfig;
+  changeLabel: string;
+  reason?: string;
+}): Promise<LifecycleEmailStatus> {
+  const benefits = getTierBenefitsText(params.newTier, params.config);
+  const lines = [
+    `Olá ${params.partnerName},`,
+    '',
+    `O seu nível no programa Vela Partners foi atualizado: ${params.previousTier} → ${params.newTier} (${params.changeLabel}).`,
+    '',
+    'As suas novas condições a partir de agora:',
+    `• Comissão por negócio fechado: ${benefits.rate}`,
+    `• Teto máximo por negócio: ${benefits.cap}`,
+  ];
+  if (params.reason) {
+    lines.push('', `Motivo: ${params.reason}`);
+  }
+  lines.push(
+    '',
+    `Se tiver alguma dúvida, fale connosco por email (${VELA_CONTACT_EMAIL}) ou WhatsApp (${VELA_CONTACT_WHATSAPP}).`,
+    '',
+    'Obrigado por fazer parte da rede Vela Partners!'
+  );
+
+  const res = await sendPartnerLifecycleEmail({
+    partnerId: params.partnerId,
+    partnerName: params.partnerName,
+    partnerEmail: params.partnerEmail,
+    tag: 'Atualização de Nível',
+    title: `O seu nível foi atualizado para ${params.newTier}`,
+    message: lines.join('\n'),
+  });
+  return res.status;
+}
 
 function handlePartnersFirestoreError(
   error: unknown,
@@ -616,8 +752,9 @@ export async function changePartnerTierManual(
   partner: Partner,
   newTier: PartnerTier,
   reason: string,
-  startRecovery?: { enabled: boolean; targetVolume: number }
-): Promise<void> {
+  startRecovery?: { enabled: boolean; targetVolume: number },
+  config?: PartnerConfig
+): Promise<LifecycleEmailStatus> {
   const now = new Date().toISOString();
   const actor = getActor();
   const histId = makeDocId('trh');
@@ -678,6 +815,26 @@ export async function changePartnerTierManual(
       beforeSummary: `Nível: ${partner.tier} · Em recuperação: ${partner.inRecovery ? 'Sim' : 'Não'}`,
       afterSummary: `Nível: ${newTier} · Em recuperação: ${updates.inRecovery ?? partner.inRecovery ? 'Sim' : 'Não'}`,
     });
+
+    if (newTier !== partner.tier && partner.email) {
+      const activeConfig = config || (await loadPartnerConfig());
+      const changeLabel = isDemotion
+        ? 'ajuste / inatividade'
+        : startRecovery?.enabled
+        ? 'início de recuperação'
+        : 'subida de nível';
+      return await sendTierUpdateLifecycleEmail({
+        partnerId: partner.id,
+        partnerName: partner.name,
+        partnerEmail: partner.email,
+        previousTier: partner.tier,
+        newTier,
+        config: activeConfig,
+        changeLabel,
+        reason: reason.trim() || undefined,
+      });
+    }
+    return 'skipped';
   } catch (err) {
     handlePartnersFirestoreError(err, OperationType.WRITE, `partners/${partner.id}`);
   }
@@ -894,6 +1051,28 @@ export async function createPartnerMeeting(
       area: data.area,
       channel: data.channel,
     });
+    if (missionReward > 0 && partner.email) {
+      const freshSnap = await getDoc(doc(db, 'partners', partner.id)).catch(() => null);
+      const balance = freshSnap?.exists()
+        ? Number((freshSnap.data() as Partner).availableBalance || 0)
+        : round2((partner.availableBalance || 0) + missionReward);
+      await sendPartnerLifecycleEmail({
+        partnerId: partner.id,
+        partnerName: partner.name,
+        partnerEmail: partner.email,
+        tag: 'Comissão / Missão',
+        title: `Recebeu ${formatEUR(missionReward)} de recompensa`,
+        message: [
+          `Olá ${partner.name},`,
+          '',
+          `Concluiu uma missão com a reunião agendada para ${data.clientName} e recebeu ${formatEUR(missionReward)} de comissão.`,
+          '',
+          `• Saldo disponível atual: ${formatEUR(balance)}`,
+          '',
+          `O seu saldo está disponível para levantamento. Basta contactar-nos por email (${VELA_CONTACT_EMAIL}) ou WhatsApp (${VELA_CONTACT_WHATSAPP}).`,
+        ].join('\n'),
+      });
+    }
     return { meeting: { id, ...data }, missionReward };
   } catch (err) {
     handlePartnersFirestoreError(err, OperationType.CREATE, `partner_meetings/${id}`);
@@ -904,7 +1083,7 @@ export async function updatePartnerMeeting(
   meeting: PartnerMeeting,
   updates: Partial<PartnerMeeting>,
   reason?: string
-): Promise<void> {
+): Promise<LifecycleEmailStatus> {
   const merged = sanitizeFirestoreData({
     ...meeting,
     ...updates,
@@ -924,6 +1103,50 @@ export async function updatePartnerMeeting(
         afterSummary: `Parceiro: ${updates.partnerName || updates.partnerId}`,
       });
     }
+
+    const nextStatus = updates.status;
+    if (
+      nextStatus &&
+      nextStatus !== meeting.status &&
+      (nextStatus === 'completed' || nextStatus === 'no_show' || nextStatus === 'cancelled')
+    ) {
+      const targetPartnerId = updates.partnerId || meeting.partnerId;
+      const pSnap = await getDoc(doc(db, 'partners', targetPartnerId)).catch(() => null);
+      if (pSnap?.exists()) {
+        const partner = { id: pSnap.id, ...(pSnap.data() as Omit<Partner, 'id'>) };
+        const statusHeadline: Record<'completed' | 'no_show' | 'cancelled', { title: string; body: string }> = {
+          completed: {
+            title: `Reunião realizada: ${meeting.clientName}`,
+            body: `A reunião com o cliente ${meeting.clientName}${meeting.service ? ` (${meeting.service})` : ''}, agendada para ${formatDateTimePT(meeting.scheduledAt)}, foi realizada com sucesso.\n\nAssim que houver novidades sobre a proposta ou fecho do negócio, avisá-lo-emos por email.`,
+          },
+          no_show: {
+            title: `Cliente não compareceu: ${meeting.clientName}`,
+            body: `Informamos que o cliente ${meeting.clientName}${meeting.service ? ` (${meeting.service})` : ''} não compareceu à reunião agendada para ${formatDateTimePT(meeting.scheduledAt)}.\n\nSe tiver contacto direto com o cliente, pode ajudá-lo a reagendar ou falar connosco para tentarmos novo horário.`,
+          },
+          cancelled: {
+            title: `Reunião cancelada: ${meeting.clientName}`,
+            body: `A reunião com o cliente ${meeting.clientName}${meeting.service ? ` (${meeting.service})` : ''}, prevista para ${formatDateTimePT(meeting.scheduledAt)}, foi cancelada.\n\nSe precisar de reagendar ou quiser algum esclarecimento, fale connosco.`,
+          },
+        };
+        const tpl = statusHeadline[nextStatus];
+        const res = await sendPartnerLifecycleEmail({
+          partnerId: partner.id,
+          partnerName: partner.name,
+          partnerEmail: partner.email,
+          tag: 'Atualização de Reunião',
+          title: tpl.title,
+          message: [
+            `Olá ${partner.name},`,
+            '',
+            tpl.body,
+            '',
+            `Para qualquer questão, contacte-nos por email (${VELA_CONTACT_EMAIL}) ou WhatsApp (${VELA_CONTACT_WHATSAPP}).`,
+          ].join('\n'),
+        });
+        return res.status;
+      }
+    }
+    return 'skipped';
   } catch (err) {
     handlePartnersFirestoreError(err, OperationType.UPDATE, `partner_meetings/${meeting.id}`);
   }
@@ -941,6 +1164,7 @@ export interface DealProcessingResult {
   appliedToRecovery: boolean;
   recoveredTier: boolean;
   upgradedToTier?: PartnerTier;
+  emailStatus?: LifecycleEmailStatus;
 }
 
 export async function createOrClosePartnerDeal(
@@ -1341,10 +1565,12 @@ export async function createOrClosePartnerDeal(
 
         if (referralReward > 0) {
           const referrerRef = doc(db, 'partners', invitee.referredByPartnerId);
+          let referrerEmailInfo: { id: string; name: string; email: string; balance: number } | null = null;
           await runTransaction(db, async (tx) => {
             const refSnap = await tx.get(referrerRef);
             if (!refSnap.exists()) return;
             const rf = refSnap.data() as Omit<Partner, 'id'>;
+            const nextRefBalance = round2((rf.availableBalance || 0) + referralReward);
             const commId = makeDocId('com');
             tx.set(
               doc(db, 'partner_commissions', commId),
@@ -1368,13 +1594,39 @@ export async function createOrClosePartnerDeal(
               referrerRef,
               sanitizeFirestoreData({
                 ...rf,
-                availableBalance: round2((rf.availableBalance || 0) + referralReward),
+                availableBalance: nextRefBalance,
                 totalCommissionsGenerated: round2((rf.totalCommissionsGenerated || 0) + referralReward),
                 updatedAt: now,
               })
             );
+            referrerEmailInfo = {
+              id: refSnap.id,
+              name: rf.name,
+              email: rf.email,
+              balance: nextRefBalance,
+            };
           });
           processedSummary.referralCommission = referralReward;
+
+          if (referrerEmailInfo) {
+            const rfInfo = referrerEmailInfo as { id: string; name: string; email: string; balance: number };
+            await sendPartnerLifecycleEmail({
+              partnerId: rfInfo.id,
+              partnerName: rfInfo.name,
+              partnerEmail: rfInfo.email,
+              tag: 'Comissão de Convite',
+              title: `Recebeu ${formatEUR(referralReward)} de comissão de convite`,
+              message: [
+                `Olá ${rfInfo.name},`,
+                '',
+                `O parceiro que convidou (${invitee.name}) fechou um negócio e gerou uma comissão de convite de ${formatEUR(referralReward)} (${config.referrals.commissionPercent}%) para si.`,
+                '',
+                `• Saldo disponível atual: ${formatEUR(rfInfo.balance)}`,
+                '',
+                `O seu saldo está disponível para levantamento. Basta contactar-nos por email (${VELA_CONTACT_EMAIL}) ou WhatsApp (${VELA_CONTACT_WHATSAPP}).`,
+              ].join('\n'),
+            });
+          }
         }
       }
     }
@@ -1393,6 +1645,99 @@ export async function createOrClosePartnerDeal(
           dealId,
         }
       );
+    }
+
+    // Automated partner emails when deal is closed (commission + available balance + optional tier update)
+    if (input.status === 'won' && partnerSnapshotForMissions) {
+      const prevPartner = partnerSnapshotForMissions as Partner;
+      const freshSnap = await getDoc(doc(db, 'partners', prevPartner.id)).catch(() => null);
+      const freshPartner = freshSnap?.exists()
+        ? ({ id: freshSnap.id, ...(freshSnap.data() as Omit<Partner, 'id'>) } as Partner)
+        : prevPartner;
+
+      const totalEarnedNow = round2(
+        processedSummary.baseCommission +
+          processedSummary.boostCommission +
+          processedSummary.missionReward
+      );
+      const summaryLines = [
+        `Olá ${freshPartner.name},`,
+        '',
+        `Boas notícias! O cliente ${input.clientName} (${input.service}) foi fechado com sucesso.`,
+        '',
+        'Resumo financeiro deste negócio:',
+        `• Valor do negócio: ${formatEUR(input.value)}`,
+        `• Comissão atribuída: ${formatEUR(processedSummary.baseCommission)}`,
+      ];
+      if (processedSummary.boostCommission > 0) {
+        summaryLines.push(`• Boost aplicado: ${formatEUR(processedSummary.boostCommission)}`);
+      }
+      if (processedSummary.missionReward > 0) {
+        summaryLines.push(`• Recompensa de missão: ${formatEUR(processedSummary.missionReward)}`);
+      }
+      if (totalEarnedNow !== processedSummary.baseCommission) {
+        summaryLines.push(`• Total ganho neste negócio: ${formatEUR(totalEarnedNow)}`);
+      }
+      summaryLines.push(`• Saldo disponível atual: ${formatEUR(freshPartner.availableBalance || 0)}`);
+
+      if ((freshPartner.availableBalance || 0) > 0) {
+        summaryLines.push(
+          '',
+          `O seu saldo de ${formatEUR(freshPartner.availableBalance || 0)} está agora disponível para levantamento! Para solicitar o levantamento, basta contactar-nos através de email (${VELA_CONTACT_EMAIL}) ou WhatsApp (${VELA_CONTACT_WHATSAPP}).`
+        );
+      }
+
+      if (processedSummary.upgradedToTier) {
+        const nextBenefits = getTierBenefitsText(processedSummary.upgradedToTier, config);
+        summaryLines.push(
+          '',
+          `Parabéns! Também subiu de nível: ${prevPartner.tier} → ${processedSummary.upgradedToTier} (nova comissão: ${nextBenefits.rate} · teto máximo: ${nextBenefits.cap}).`
+        );
+      } else if (processedSummary.recoveredTier) {
+        const nextBenefits = getTierBenefitsText(freshPartner.tier, config);
+        summaryLines.push(
+          '',
+          `Parabéns! Recuperou o nível ${freshPartner.tier} (comissão: ${nextBenefits.rate} · teto máximo: ${nextBenefits.cap}).`
+        );
+      }
+
+      const dealEmailRes = await sendPartnerLifecycleEmail({
+        partnerId: freshPartner.id,
+        partnerName: freshPartner.name,
+        partnerEmail: freshPartner.email,
+        tag: 'Negócio Fechado',
+        title:
+          totalEarnedNow > 0
+            ? `Cliente fechado! Ganhou ${formatEUR(totalEarnedNow)} de comissão`
+            : `Cliente fechado: ${input.clientName}`,
+        message: summaryLines.join('\n'),
+      });
+      processedSummary.emailStatus = dealEmailRes.status;
+
+      // Also send a dedicated tier update email when the partner upgrades or recovers a tier
+      if (processedSummary.upgradedToTier) {
+        await sendTierUpdateLifecycleEmail({
+          partnerId: freshPartner.id,
+          partnerName: freshPartner.name,
+          partnerEmail: freshPartner.email,
+          previousTier: prevPartner.tier,
+          newTier: processedSummary.upgradedToTier,
+          config,
+          changeLabel: 'subida automática de nível',
+          reason: `Progresso alcançado com o fecho do cliente ${input.clientName}.`,
+        });
+      } else if (processedSummary.recoveredTier && freshPartner.tier !== prevPartner.tier) {
+        await sendTierUpdateLifecycleEmail({
+          partnerId: freshPartner.id,
+          partnerName: freshPartner.name,
+          partnerEmail: freshPartner.email,
+          previousTier: prevPartner.tier,
+          newTier: freshPartner.tier,
+          config,
+          changeLabel: 'nível recuperado',
+          reason: `Meta de recuperação concluída com o fecho do cliente ${input.clientName}.`,
+        });
+      }
     }
 
     await logAudit({
@@ -1526,7 +1871,7 @@ export async function createManualCommissionAdjustment(
   amount: number,
   description: string,
   reason: string
-): Promise<void> {
+): Promise<LifecycleEmailStatus> {
   const now = new Date().toISOString();
   const commId = makeDocId('com');
   const rounded = round2(amount);
@@ -1534,12 +1879,15 @@ export async function createManualCommissionAdjustment(
     throw new Error('O valor do ajuste deve ser diferente de 0.');
   }
 
+  let nextBalanceAfter = round2((partner.availableBalance || 0) + rounded);
+
   try {
     await runTransaction(db, async (tx) => {
       const pRef = doc(db, 'partners', partner.id);
       const pSnap = await tx.get(pRef);
       if (!pSnap.exists()) throw new Error('Parceiro não encontrado.');
       const cur = pSnap.data() as Omit<Partner, 'id'>;
+      nextBalanceAfter = round2((cur.availableBalance || 0) + rounded);
 
       tx.set(
         doc(db, 'partner_commissions', commId),
@@ -1563,7 +1911,7 @@ export async function createManualCommissionAdjustment(
         pRef,
         sanitizeFirestoreData({
           ...cur,
-          availableBalance: round2((cur.availableBalance || 0) + rounded),
+          availableBalance: nextBalanceAfter,
           totalCommissionsGenerated: round2((cur.totalCommissionsGenerated || 0) + rounded),
           updatedAt: now,
         })
@@ -1579,6 +1927,28 @@ export async function createManualCommissionAdjustment(
       beforeSummary: `Saldo anterior: ${partner.availableBalance}€`,
       afterSummary: `Ajuste: ${rounded > 0 ? '+' : ''}${rounded}€ · ${description}`,
     });
+
+    if (rounded > 0 && partner.email) {
+      const res = await sendPartnerLifecycleEmail({
+        partnerId: partner.id,
+        partnerName: partner.name,
+        partnerEmail: partner.email,
+        tag: 'Comissão Atribuída',
+        title: `Recebeu uma comissão de ${formatEUR(rounded)}`,
+        message: [
+          `Olá ${partner.name},`,
+          '',
+          `Foi creditado um valor de ${formatEUR(rounded)} na sua conta Vela Partners.`,
+          '',
+          `• Descrição: ${description.trim()}`,
+          `• Saldo disponível atual: ${formatEUR(nextBalanceAfter)}`,
+          '',
+          `O seu saldo está disponível para levantamento. Basta contactar-nos por email (${VELA_CONTACT_EMAIL}) ou WhatsApp (${VELA_CONTACT_WHATSAPP}).`,
+        ].join('\n'),
+      });
+      return res.status;
+    }
+    return 'skipped';
   } catch (err) {
     handlePartnersFirestoreError(err, OperationType.CREATE, `partner_commissions/${commId}`);
   }
